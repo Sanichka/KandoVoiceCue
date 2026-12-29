@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build outputs & caches
+dist/
+dist-standalone/
+.wrangler/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Local reference files
+teleprompter.html
+
+# Environment & secret files
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+*.crt
+*.p12
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor & IDE directories
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Test artifacts
+playwright-report/
+test-results/

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var s = localStorage.getItem('kvc-color-scheme');
+        var m = document.querySelector('meta[name="color-scheme"]');
+        if (m && (s === 'dark' || s === 'light')) {
+          m.content = s;
+          document.documentElement.dataset.theme = s;
+        } else {
+          var prefDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.dataset.theme = prefDark ? 'dark' : 'light';
+        }
+      } catch (e) {}
+    </script>
+    <title>KandoVoiceCue — Local-First Teleprompter &amp; Voiceover Studio</title>
+    <meta
+      name="description"
+      content="Open-source, 100% client-side teleprompter and voiceover recording studio. Video-synced auto-pace, voice-activated word tracking, OBS-style Web Audio filter rack, multi-take IndexedDB manager, and DaVinci Resolve / FFmpeg / SRT / ZIP exports."
+    />
+    <meta name="keywords" content="teleprompter, voiceover studio, web audio, OBS audio filters, DaVinci Resolve EDL, SRT subtitles, speech recognition, privacy-first, local-first" />
+    <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="KandoVoiceCue" />
+    <meta property="og:title" content="KandoVoiceCue — Privacy-First Teleprompter &amp; Voiceover Studio" />
+    <meta
+      property="og:description"
+      content="Record studio-grade voiceovers 100% locally in your browser. Video-synced auto-pace, voice-activated tracking, non-destructive OBS audio filters, and DaVinci Resolve / FFmpeg / WAV / ZIP exports."
+    />
+    <meta property="og:image" content="/og-card.svg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="KandoVoiceCue teleprompter and voiceover studio interface preview" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="KandoVoiceCue — Local-First Teleprompter &amp; Voiceover Studio" />
+    <meta
+      name="twitter:description"
+      content="100% client-side teleprompter &amp; voiceover recording studio with OBS-style Web Audio filters, voice tracking, and DaVinci Resolve / FFmpeg / WAV exports."
+    />
+    <meta name="twitter:image" content="/og-card.svg" />
+
+    <!-- SoftwareApplication JSON-LD -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "KandoVoiceCue",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web Browser (Chrome, Edge, Safari, Firefox)",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "Open-source, 100% client-side, privacy-first teleprompter and voiceover recording studio with video-synced auto-pace, voice-activated word tracking, non-destructive OBS-style Web Audio filter rack, multi-take IndexedDB storage, and DaVinci Resolve / FFmpeg / SRT / WAV / ZIP exports.",
+        "featureList": [
+          "Video-Synced Mode with auto-pace speed ramps and virtual freeze-frame holds",
+          "Script-Only Mode with Markdown import, stage directions, and built-in script editor",
+          "Voice-activated word tracking via Web Speech API with fuzzy lookahead matching",
+          "Multi-take IndexedDB recording manager with live VU meter and waveform preview",
+          "Non-destructive OBS-style Web Audio filter rack (High-Pass, Compressor, Gain, Limiter)",
+          "Client-side WAV stitching, UTF-8 BOM SRT, DaVinci Resolve EDL/CSV markers, FFmpeg concat, and ZIP bundle export"
+        ],
+        "license": "https://www.gnu.org/licenses/agpl-3.0.en.html"
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

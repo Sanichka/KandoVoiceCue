@@ -1,0 +1,17 @@
+{
+  "name": "KandoVoiceCue — Teleprompter & Voiceover Studio",
+  "short_name": "KandoVoiceCue",
+  "description": "100% client-side, privacy-first teleprompter and voiceover recording studio.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
