@@ -18,7 +18,10 @@ import {
 import {
   advanceWordIndexFromTranscript,
   isSpeechRecognitionSupported,
+  isTinyAsrSupported,
   SpeechTracker,
+  TinyAsrTracker,
+  type TinyAsrStatus,
 } from '@/speech';
 import { Topbar } from '@/components/Topbar';
 import { VideoStage, type AutoPaceOverlayState } from '@/components/VideoStage';
@@ -101,6 +104,7 @@ export function App() {
     videoVoiceDriftEnabled,
     scriptPacingMode,
     scriptWpm,
+    speechEngine,
     speechLang,
     autoAdvanceOnStop,
     micConfig,
@@ -150,7 +154,9 @@ export function App() {
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const [voiceWordIndex, setVoiceWordIndex] = useState<number>(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [tinyAsrStatus, setTinyAsrStatus] = useState<TinyAsrStatus>({ phase: 'idle' });
   const speechTrackerRef = useRef<SpeechTracker | null>(null);
+  const tinyAsrRef = useRef<TinyAsrTracker | null>(null);
   const voiceWordIndexRef = useRef(0);
 
   // Recorder, Pre-Roll & VU meter state
@@ -210,22 +216,25 @@ export function App() {
     setVideoDurationSec(activeProject.totalDurationSec || 0);
   }, [activeProject.id, activeProject.totalDurationSec]);
 
-  // SpeechTracker lifecycle
+  // Shared transcript handler for both Web Speech API and TinyASR (Offline WASM)
+  const handleSpeechTranscript = useCallback((chunk: string) => {
+    const words = parsedScriptRef.current.words;
+    const nextIdx = advanceWordIndexFromTranscript(
+      chunk,
+      words,
+      voiceWordIndexRef.current,
+      8,
+    );
+    if (nextIdx !== voiceWordIndexRef.current) {
+      voiceWordIndexRef.current = nextIdx;
+      setVoiceWordIndex(nextIdx);
+    }
+  }, []);
+
+  // SpeechTracker (Web Speech API) lifecycle + TinyASR teardown on unmount
   useEffect(() => {
     const tracker = new SpeechTracker({
-      onTranscript: (chunk) => {
-        const words = parsedScriptRef.current.words;
-        const nextIdx = advanceWordIndexFromTranscript(
-          chunk,
-          words,
-          voiceWordIndexRef.current,
-          8,
-        );
-        if (nextIdx !== voiceWordIndexRef.current) {
-          voiceWordIndexRef.current = nextIdx;
-          setVoiceWordIndex(nextIdx);
-        }
-      },
+      onTranscript: (chunk) => handleSpeechTranscript(chunk),
       onStateChange: (listening) => {
         setIsVoiceListening(listening);
       },
@@ -239,26 +248,77 @@ export function App() {
     return () => {
       tracker.stop();
       speechTrackerRef.current = null;
+      tinyAsrRef.current?.destroy();
+      tinyAsrRef.current = null;
     };
+  }, [handleSpeechTranscript]);
+
+  const stopActiveSpeechEngine = useCallback(() => {
+    speechTrackerRef.current?.stop();
+    tinyAsrRef.current?.stop();
   }, []);
+
+  const startActiveSpeechEngine = useCallback(() => {
+    setVoiceError(null);
+    if (speechEngine === 'tinyasr') {
+      speechTrackerRef.current?.stop();
+      if (!isTinyAsrSupported()) {
+        setVoiceError('TinyASR is unavailable in this browser.');
+        return;
+      }
+      if (!tinyAsrRef.current) {
+        tinyAsrRef.current = new TinyAsrTracker({
+          onTranscript: (chunk) => handleSpeechTranscript(chunk),
+          onStateChange: (listening) => setIsVoiceListening(listening),
+          onStatus: (status) => setTinyAsrStatus(status),
+          onError: (msg) => setVoiceError(msg),
+        });
+      }
+      void tinyAsrRef.current.start(speechLang, micConfig);
+      return;
+    }
+
+    tinyAsrRef.current?.stop();
+    if (isSpeechRecognitionSupported()) {
+      speechTrackerRef.current?.start(speechLang);
+    }
+  }, [handleSpeechTranscript, micConfig, speechEngine, speechLang]);
+
+  const isActiveSpeechEngineSupported =
+    speechEngine === 'tinyasr' ? isTinyAsrSupported() : isSpeechRecognitionSupported();
 
   // Update speech language if already listening
   useEffect(() => {
     speechTrackerRef.current?.setLanguage(speechLang);
+    tinyAsrRef.current?.setLanguage(speechLang);
   }, [speechLang]);
+
+  // Stop previous engine when switching between Web Speech API and TinyASR
+  useEffect(() => {
+    stopActiveSpeechEngine();
+    setVoiceError(null);
+  }, [speechEngine, stopActiveSpeechEngine]);
 
   // Stop voice tracking if leaving both Script-Only voice mode and Video drift mode
   useEffect(() => {
     const allowScriptVoice = activeProject.mode === 'script' && scriptPacingMode === 'voice';
     const allowVideoDrift = activeProject.mode === 'video' && videoVoiceDriftEnabled && isVideoPlaying;
-    if (allowVideoDrift && isSpeechRecognitionSupported()) {
-      speechTrackerRef.current?.start(speechLang);
+    if (allowVideoDrift && isActiveSpeechEngineSupported) {
+      startActiveSpeechEngine();
       return;
     }
     if (!allowScriptVoice && !allowVideoDrift) {
-      speechTrackerRef.current?.stop();
+      stopActiveSpeechEngine();
     }
-  }, [activeProject.mode, scriptPacingMode, videoVoiceDriftEnabled, isVideoPlaying, speechLang]);
+  }, [
+    activeProject.mode,
+    scriptPacingMode,
+    videoVoiceDriftEnabled,
+    isVideoPlaying,
+    isActiveSpeechEngineSupported,
+    startActiveSpeechEngine,
+    stopActiveSpeechEngine,
+  ]);
 
   const cancelCountdown = useCallback(() => {
     if (countdownTimerRef.current !== null) {
@@ -454,9 +514,8 @@ export function App() {
       setRecordingElapsedSec(0);
       announce(`Recording started for ${ch.title}`);
 
-      if (activeProject.mode === 'script' && scriptPacingMode === 'voice' && isSpeechRecognitionSupported()) {
-        setVoiceError(null);
-        speechTrackerRef.current?.start(speechLang);
+      if (activeProject.mode === 'script' && scriptPacingMode === 'voice' && isActiveSpeechEngineSupported) {
+        startActiveSpeechEngine();
       } else if (activeProject.mode === 'script' && scriptPacingMode === 'wpm') {
         setIsWpmPlaying(true);
       }
@@ -468,9 +527,10 @@ export function App() {
     activeProject.chapters,
     activeProject.mode,
     announce,
+    isActiveSpeechEngineSupported,
     micConfig,
     scriptPacingMode,
-    speechLang,
+    startActiveSpeechEngine,
     syncClapEnabled,
   ]);
 
@@ -486,7 +546,7 @@ export function App() {
 
     if (activeProject.mode === 'script') {
       setIsWpmPlaying(false);
-      speechTrackerRef.current?.stop();
+      stopActiveSpeechEngine();
     }
 
     setIsRecording(false);
@@ -646,7 +706,7 @@ export function App() {
       setIsVideoPlaying(false);
     }
     setIsWpmPlaying(false);
-    speechTrackerRef.current?.stop();
+    stopActiveSpeechEngine();
     setIsRecording(false);
     setVuPercent(0);
     setVuClipped(false);
@@ -663,6 +723,7 @@ export function App() {
     isRecording,
     jumpToChapter,
     startRecordingWorkflow,
+    stopActiveSpeechEngine,
   ]);
 
   // Unified Animation Frame Loop: Video Auto-Pace + WPM Auto-Scroll + Live VU Meter
@@ -850,7 +911,7 @@ export function App() {
   const scriptMetrics = useMemo(() => {
     const wordsCount = parsedActiveScript.wordCount;
     const total = Math.max(1, (wordsCount / Math.max(90, scriptWpm)) * 60);
-    if (scriptPacingMode === 'voice' && isSpeechRecognitionSupported()) {
+    if (scriptPacingMode === 'voice' && isActiveSpeechEngineSupported) {
       const norm = wordsCount > 0 ? Math.min(1, voiceWordIndex / wordsCount) : 0;
       const elapsed = norm * total;
       return { norm, elapsed, total, remaining: Math.max(0, total - elapsed) };
@@ -862,7 +923,14 @@ export function App() {
       total,
       remaining: Math.max(0, total - wpmElapsedSec),
     };
-  }, [parsedActiveScript.wordCount, scriptPacingMode, scriptWpm, voiceWordIndex, wpmElapsedSec]);
+  }, [
+    isActiveSpeechEngineSupported,
+    parsedActiveScript.wordCount,
+    scriptPacingMode,
+    scriptWpm,
+    voiceWordIndex,
+    wpmElapsedSec,
+  ]);
 
   // Real-time Timing Drift (Video-Synced Mode: voice weighted position vs video chapter elapsed)
   const timingDriftSec = useMemo(() => {
@@ -1007,12 +1075,11 @@ export function App() {
             toggleVideoPlayPause();
           } else if (scriptPacingMode === 'self') {
             toggleRecording();
-          } else if (scriptPacingMode === 'voice' && isSpeechRecognitionSupported()) {
+          } else if (scriptPacingMode === 'voice' && isActiveSpeechEngineSupported) {
             if (isVoiceListening) {
-              speechTrackerRef.current?.stop();
+              stopActiveSpeechEngine();
             } else {
-              setVoiceError(null);
-              speechTrackerRef.current?.start(speechLang);
+              startActiveSpeechEngine();
             }
           } else {
             setIsWpmPlaying((v) => !v);
@@ -1085,6 +1152,7 @@ export function App() {
   }, [
     activeChapterIdx,
     activeProject.mode,
+    isActiveSpeechEngineSupported,
     isRecording,
     isVideoPlaying,
     isVoiceListening,
@@ -1093,7 +1161,8 @@ export function App() {
     scriptPacingMode,
     setFontSize,
     setLoopChapter,
-    speechLang,
+    startActiveSpeechEngine,
+    stopActiveSpeechEngine,
     toggleRecording,
     toggleVideoPlayPause,
     toggleZenMode,
@@ -1105,7 +1174,7 @@ export function App() {
   const activeWordIdxForStage =
     activeProject.mode === 'script' &&
     scriptPacingMode === 'voice' &&
-    isSpeechRecognitionSupported()
+    isActiveSpeechEngineSupported
       ? voiceWordIndex
       : null;
 
@@ -1181,13 +1250,13 @@ export function App() {
               isWpmPlaying={isWpmPlaying}
               isVoiceListening={isVoiceListening}
               voiceError={voiceError}
+              tinyAsrStatus={tinyAsrStatus}
               onToggleWpmPlay={() => setIsWpmPlaying((v) => !v)}
               onToggleVoiceTracking={() => {
                 if (isVoiceListening) {
-                  speechTrackerRef.current?.stop();
+                  stopActiveSpeechEngine();
                 } else {
-                  setVoiceError(null);
-                  speechTrackerRef.current?.start(speechLang);
+                  startActiveSpeechEngine();
                 }
               }}
               onRestartPart={() => jumpToChapter(activeChapterIdx, false)}

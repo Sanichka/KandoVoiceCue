@@ -2,6 +2,8 @@ export type WorkspaceMode = 'video' | 'script';
 
 export type ScriptPacingMode = 'voice' | 'wpm' | 'self';
 
+export type SpeechEngine = 'webspeech' | 'tinyasr';
+
 export type SpeechLanguage = 'uk-UA' | 'en-US' | 'en-GB' | 'pl-PL' | 'de-DE';
 
 export type SpeedAdjustmentAction =

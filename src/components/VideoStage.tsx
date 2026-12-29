@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
+import { isSpeechRecognitionSupported, isTinyAsrSupported } from '@/speech';
+import type { SpeechEngine } from '@/types';
 import { formatTimeShort, formatTimeTenths } from '@/utils/time';
 
 export interface AutoPaceOverlayState {
@@ -63,6 +65,7 @@ export function VideoStage({
     karaokeEnabled,
     syncedRecordPlay,
     videoVoiceDriftEnabled,
+    speechEngine,
     baseSpeed,
     setAutoPaceEnabled,
     setCountdownEnabled,
@@ -70,6 +73,7 @@ export function VideoStage({
     setKaraokeEnabled,
     setSyncedRecordPlay,
     setVideoVoiceDriftEnabled,
+    setSpeechEngine,
     setBaseSpeed,
   } = useStudioStore();
 
@@ -345,6 +349,27 @@ export function VideoStage({
             />
             <span>{t.liveDriftToggle}</span>
           </label>
+
+          {videoVoiceDriftEnabled && (
+            <select
+              aria-label={t.speechEngineLabel}
+              value={speechEngine}
+              onChange={(e) => setSpeechEngine(e.target.value as SpeechEngine)}
+              className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                color: 'var(--text)',
+              }}
+            >
+              <option value="webspeech" disabled={!isSpeechRecognitionSupported()}>
+                Web Speech
+              </option>
+              <option value="tinyasr" disabled={!isTinyAsrSupported()}>
+                TinyASR (Offline)
+              </option>
+            </select>
+          )}
 
           <label htmlFor="sel-base-speed" className="ml-auto inline-flex items-center gap-1.5">
             <span>{t.speed}:</span>

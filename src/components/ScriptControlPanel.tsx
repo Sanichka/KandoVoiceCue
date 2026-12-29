@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react';
 import {
   Activity,
+  Cpu,
   Gauge,
   Hand,
+  HardDrive,
   Pause,
   Play,
   Radio,
@@ -11,13 +14,22 @@ import {
 } from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
-import { isSpeechRecognitionSupported, SPEECH_LANGUAGES } from '@/speech';
-import type { ScriptPacingMode, SpeechLanguage } from '@/types';
+import {
+  clearTinyAsrModelCache,
+  getTinyAsrSpec,
+  isSpeechRecognitionSupported,
+  isTinyAsrModelCached,
+  isTinyAsrSupported,
+  SPEECH_LANGUAGES,
+  type TinyAsrStatus,
+} from '@/speech';
+import type { ScriptPacingMode, SpeechEngine, SpeechLanguage } from '@/types';
 
 interface ScriptControlPanelProps {
   isWpmPlaying: boolean;
   isVoiceListening: boolean;
   voiceError: string | null;
+  tinyAsrStatus: TinyAsrStatus;
   onToggleWpmPlay: () => void;
   onToggleVoiceTracking: () => void;
   onRestartPart: () => void;
@@ -29,6 +41,7 @@ export function ScriptControlPanel({
   isWpmPlaying,
   isVoiceListening,
   voiceError,
+  tinyAsrStatus,
   onToggleWpmPlay,
   onToggleVoiceTracking,
   onRestartPart,
@@ -39,24 +52,47 @@ export function ScriptControlPanel({
     locale,
     scriptPacingMode,
     scriptWpm,
+    speechEngine,
     speechLang,
     karaokeEnabled,
     autoAdvanceOnStop,
     setScriptPacingMode,
     setScriptWpm,
+    setSpeechEngine,
     setSpeechLang,
     setKaraokeEnabled,
     setAutoAdvanceOnStop,
   } = useStudioStore();
 
   const t = TRANSLATIONS[locale];
-  const speechSupported = isSpeechRecognitionSupported();
+  const webSpeechSupported = isSpeechRecognitionSupported();
+  const tinyAsrSupported = isTinyAsrSupported();
+  const activeEngineSupported =
+    speechEngine === 'tinyasr' ? tinyAsrSupported : webSpeechSupported;
+  const tinySpec = getTinyAsrSpec(speechLang);
+
+  const [modelCached, setModelCached] = useState(false);
+
+  useEffect(() => {
+    if (speechEngine !== 'tinyasr') return;
+    let cancelled = false;
+    void isTinyAsrModelCached(speechLang).then((ok) => {
+      if (!cancelled) setModelCached(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [speechEngine, speechLang, tinyAsrStatus.phase]);
 
   const modes: Array<{ id: ScriptPacingMode; label: string; icon: typeof Radio }> = [
     { id: 'voice', label: t.pacingVoice, icon: Radio },
     { id: 'wpm', label: t.pacingWpm, icon: Gauge },
     { id: 'self', label: t.pacingSelf, icon: Hand },
   ];
+
+  const isBusyTinyAsr =
+    speechEngine === 'tinyasr' &&
+    (tinyAsrStatus.phase === 'downloading' || tinyAsrStatus.phase === 'loading');
 
   return (
     <section
@@ -97,7 +133,7 @@ export function ScriptControlPanel({
           })}
         </div>
 
-        {scriptPacingMode === 'voice' && !speechSupported && (
+        {scriptPacingMode === 'voice' && !activeEngineSupported && (
           <p
             className="m-0 rounded-md px-2.5 py-1.5 text-xs"
             style={{
@@ -110,6 +146,30 @@ export function ScriptControlPanel({
           </p>
         )}
 
+        {isBusyTinyAsr && (
+          <div
+            className="flex flex-col gap-1 rounded-md px-2.5 py-1.5 text-xs"
+            style={{
+              background: 'var(--speed-bg)',
+              border: '1px solid var(--speed-border)',
+              color: 'var(--speed-text)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 font-semibold tabular-nums">
+              <span className="truncate">{tinyAsrStatus.detail || 'Loading TinyASR…'}</span>
+              {typeof tinyAsrStatus.progressPercent === 'number' && (
+                <span>{tinyAsrStatus.progressPercent}%</span>
+              )}
+            </div>
+            <progress
+              className="studio-progress"
+              max={100}
+              value={tinyAsrStatus.progressPercent ?? 10}
+              style={{ blockSize: '5px' }}
+            />
+          </div>
+        )}
+
         {voiceError && (
           <p
             className="m-0 rounded-md px-2.5 py-1.5 text-xs"
@@ -119,24 +179,25 @@ export function ScriptControlPanel({
               color: 'var(--warn-text)',
             }}
           >
-            Speech API: {voiceError}
+            Speech: {voiceError}
           </p>
         )}
       </div>
 
       {/* Mode-Specific Primary Action + Navigation */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {scriptPacingMode === 'voice' && speechSupported ? (
+        {scriptPacingMode === 'voice' && activeEngineSupported ? (
           <button
             type="button"
             className={`btn-studio ${isVoiceListening ? 'btn-studio-active' : 'btn-studio-primary'}`}
             aria-pressed={isVoiceListening}
+            disabled={isBusyTinyAsr}
             onClick={onToggleVoiceTracking}
           >
             <Activity size={14} aria-hidden="true" />
             <span>{isVoiceListening ? t.stopVoiceTracking : t.startVoiceTracking}</span>
           </button>
-        ) : scriptPacingMode === 'wpm' || (scriptPacingMode === 'voice' && !speechSupported) ? (
+        ) : scriptPacingMode === 'wpm' || (scriptPacingMode === 'voice' && !activeEngineSupported) ? (
           <button
             type="button"
             className="btn-studio btn-studio-primary"
@@ -181,7 +242,7 @@ export function ScriptControlPanel({
           <SkipForward size={14} aria-hidden="true" />
         </button>
 
-        {scriptPacingMode === 'voice' && speechSupported && (
+        {scriptPacingMode === 'voice' && activeEngineSupported && (
           <span
             className="ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold"
             style={
@@ -214,29 +275,80 @@ export function ScriptControlPanel({
         style={{ color: 'var(--text-muted)' }}
       >
         {scriptPacingMode === 'voice' && (
-          <label htmlFor="sel-speech-lang" className="inline-flex items-center gap-1.5">
-            <span>{t.speechLangLabel}:</span>
-            <select
-              id="sel-speech-lang"
-              value={speechLang}
-              onChange={(e) => setSpeechLang(e.target.value as SpeechLanguage)}
-              className="rounded-md px-2 py-1 text-xs font-semibold"
-              style={{
-                background: 'var(--surface-2)',
-                border: '1px solid var(--border)',
-                color: 'var(--text)',
-              }}
-            >
-              {SPEECH_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
+          <>
+            <label htmlFor="sel-speech-engine" className="inline-flex items-center gap-1.5">
+              <Cpu size={12} aria-hidden="true" />
+              <span>{t.speechEngineLabel}:</span>
+              <select
+                id="sel-speech-engine"
+                value={speechEngine}
+                onChange={(e) => setSpeechEngine(e.target.value as SpeechEngine)}
+                className="rounded-md px-2 py-1 text-xs font-semibold"
+                style={{
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text)',
+                }}
+              >
+                <option value="webspeech" disabled={!webSpeechSupported}>
+                  {t.engineWebSpeech}
                 </option>
-              ))}
-            </select>
-          </label>
+                <option value="tinyasr" disabled={!tinyAsrSupported}>
+                  {t.engineTinyAsr}
+                </option>
+              </select>
+            </label>
+
+            <label htmlFor="sel-speech-lang" className="inline-flex items-center gap-1.5">
+              <span>{t.speechLangLabel}:</span>
+              <select
+                id="sel-speech-lang"
+                value={speechLang}
+                onChange={(e) => setSpeechLang(e.target.value as SpeechLanguage)}
+                className="rounded-md px-2 py-1 text-xs font-semibold"
+                style={{
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text)',
+                }}
+              >
+                {SPEECH_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
         )}
 
-        {(scriptPacingMode === 'wpm' || !speechSupported) && (
+        {scriptPacingMode === 'voice' && speechEngine === 'tinyasr' && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span
+              className="inline-flex items-center gap-1 font-medium"
+              style={{ color: modelCached ? 'var(--ok-text)' : 'var(--text-muted)' }}
+            >
+              <HardDrive size={11} aria-hidden="true" />
+              <span>
+                {tinySpec.label} · {modelCached ? t.tinyAsrCached : t.tinyAsrFirstDownload}
+              </span>
+            </span>
+            {modelCached && (
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-[11px] underline"
+                style={{ color: 'var(--text-muted)' }}
+                onClick={() => {
+                  void clearTinyAsrModelCache().then(() => setModelCached(false));
+                }}
+              >
+                {t.tinyAsrClearCache}
+              </button>
+            )}
+          </div>
+        )}
+
+        {(scriptPacingMode === 'wpm' || !activeEngineSupported) && (
           <label htmlFor="rng-script-wpm" className="inline-flex items-center gap-2">
             <span style={{ color: 'var(--text)' }}>{t.wpmLabel}:</span>
             <input

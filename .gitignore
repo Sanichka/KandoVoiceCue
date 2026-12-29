@@ -9,8 +9,9 @@ dist-standalone/
 coverage/
 *.tsbuildinfo
 
-# Local reference files
+# Local reference & benchmark files
 teleprompter.html
+internal/
 
 # Environment & secret files
 .env

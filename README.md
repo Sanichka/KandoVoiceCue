@@ -28,8 +28,9 @@ No backend, no accounts, and no server uploads — every script, filter preset, 
 - **1-Key "Botched — Retake":** Press `Backspace` while recording to immediately discard the take without saving, rewind the chapter to its start, and restart the countdown + recording flow.
 - **Audio Countdown & Sync Clap:** Optional Web Audio synthesized `3-2-1` headphone tones (`660 Hz` / `880 Hz`, stopping cleanly before capture starts) and a sharp `00:00` Sync Clap impulse for external recorder / OBS alignment.
 
-### Voice-Activated Word Tracking
-- Uses `SpeechRecognition` / `webkitSpeechRecognition` (`continuous: true`, `interimResults: true`).
+### Voice-Activated Word Tracking (Dual Engine: Web Speech API + Offline TinyASR WASM)
+- **Browser Web Speech API (Default — Instant):** Zero-download default engine using `SpeechRecognition` / `webkitSpeechRecognition` (`continuous: true`, `interimResults: true`) with instant startup (`~20 ms`).
+- **TinyASR (Optional 100% Local Offline WASM):** Powered by [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) (Apache-2.0) running quantized INT4 Zipformer models + Silero VAD inside a dedicated Web Worker (`public/wasm/tinyasr.wasm` & `tinyasr-relaxed.wasm`, single-threaded SIMD128 — no COOP/COEP headers needed). Automatically selected on browsers without Web Speech API (e.g. Firefox), or selectable anytime for 100% offline/private tracking (`~0.48 s` warm startup, `~0.46 s` median tracking lag). Language models (~32–33 MB, e.g. `en-ru-uk.tzf` covering both English & Ukrainian) download once on demand and persist locally in the browser's Cache API.
 - Language selector: `uk-UA`, `en-US`, `en-GB`, `pl-PL`, `de-DE` (auto-suggested from project `language`).
 - **Fuzzy Lookahead Matcher:** Normalizes case, punctuation, and Ukrainian apostrophe variants (`'`, `’`, `` ` ``, `ʼ`), skips `[stage directions]`, and matches within a bounded 1–8 word lookahead window.
 

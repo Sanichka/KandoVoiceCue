@@ -6,6 +6,7 @@ import type {
   MicConstraintsConfig,
   Project,
   ScriptPacingMode,
+  SpeechEngine,
   SpeechLanguage,
   TakeRecord,
   WorkspaceMode,
@@ -13,7 +14,11 @@ import type {
 import { storageAdapter } from '@/storage';
 import { createDefaultFilterChain, FILTER_PRESETS } from '@/audio/filterChain';
 import { createDemoScriptProject, createDemoVideoProject } from '@/data/demos';
-import { isSpeechRecognitionSupported, suggestSpeechLanguage } from '@/speech';
+import {
+  isSpeechRecognitionSupported,
+  isTinyAsrSupported,
+  suggestSpeechLanguage,
+} from '@/speech';
 import { getInitialLocale, type Locale } from '@/i18n';
 
 export type ColorSchemePref = 'system' | 'light' | 'dark';
@@ -90,6 +95,7 @@ interface StudioState {
   // Script-Only pacing & Speech
   scriptPacingMode: ScriptPacingMode;
   scriptWpm: number;
+  speechEngine: SpeechEngine;
   speechLang: SpeechLanguage;
   autoAdvanceOnStop: boolean;
 
@@ -147,6 +153,7 @@ interface StudioState {
   setVideoVoiceDriftEnabled: (v: boolean) => void;
   setScriptPacingMode: (v: ScriptPacingMode) => void;
   setScriptWpm: (v: number) => void;
+  setSpeechEngine: (v: SpeechEngine) => void;
   setSpeechLang: (v: SpeechLanguage) => void;
   setAutoAdvanceOnStop: (v: boolean) => void;
   setMicConfig: (partial: Partial<MicConstraintsConfig>) => void;
@@ -171,6 +178,16 @@ function groupTakesByChapter(takes: TakeRecord[]): Record<string, TakeRecord[]> 
     map[t.chapterId].push(t);
   }
   return map;
+}
+
+function readInitialSpeechEngine(): SpeechEngine {
+  try {
+    const saved = localStorage.getItem('kvc-speech-engine');
+    if (saved === 'tinyasr' || saved === 'webspeech') return saved;
+  } catch {
+    // Ignore
+  }
+  return isSpeechRecognitionSupported() ? 'webspeech' : 'tinyasr';
 }
 
 const initialProject = createDemoScriptProject();
@@ -204,8 +221,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   videoFileName: null,
   videoFileBlob: null,
 
-  scriptPacingMode: isSpeechRecognitionSupported() ? 'voice' : 'wpm',
+  scriptPacingMode:
+    isSpeechRecognitionSupported() || isTinyAsrSupported() ? 'voice' : 'wpm',
   scriptWpm: 135,
+  speechEngine: readInitialSpeechEngine(),
   speechLang: suggestSpeechLanguage(initialProject.language),
   autoAdvanceOnStop: true,
 
@@ -238,8 +257,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
       let projects = storedProjects;
       if (projects.length === 0) {
-        const demoScript = createDemoScriptProject();
         const demoVideo = createDemoVideoProject();
+        const demoScript = createDemoScriptProject();
+        demoScript.updatedAt = Math.max(demoScript.updatedAt, demoVideo.updatedAt + 1);
         await storageAdapter.saveProject(demoVideo);
         await storageAdapter.saveProject(demoScript);
         projects = [demoScript, demoVideo];
@@ -451,6 +471,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setVideoVoiceDriftEnabled: (v) => set({ videoVoiceDriftEnabled: v }),
   setScriptPacingMode: (v) => set({ scriptPacingMode: v }),
   setScriptWpm: (v) => set({ scriptWpm: Math.max(90, Math.min(200, v)) }),
+  setSpeechEngine: (v) => {
+    try {
+      localStorage.setItem('kvc-speech-engine', v);
+    } catch {
+      // Ignore
+    }
+    set({ speechEngine: v });
+  },
   setSpeechLang: (v) => set({ speechLang: v }),
   setAutoAdvanceOnStop: (v) => set({ autoAdvanceOnStop: v }),
   setMicConfig: (partial) => set((s) => ({ micConfig: { ...s.micConfig, ...partial } })),
