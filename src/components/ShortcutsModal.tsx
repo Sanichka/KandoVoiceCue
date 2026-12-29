@@ -5,6 +5,7 @@ import { StudioDialog } from './StudioDialog';
 const SHORTCUT_ROWS = [
   { code: 'Space', descEn: 'Play / Pause (or Record in Self-Paced mode)', descUk: 'Старт / Пауза (або Запис у вільному режимі)' },
   { code: 'M (KeyM)', descEn: 'Start / Stop microphone recording', descUk: 'Старт / Стоп запису мікрофона' },
+  { code: 'Backspace', descEn: 'Botched — Retake (while recording: discard take, rewind chapter, restart countdown + record)', descUk: 'Перезапис дубля (під час запису: скасувати без збереження, повернути на початок глави й почати знову)' },
   { code: 'R (KeyR)', descEn: 'Restart current chapter / reset cue', descUk: 'Повторити поточну главу з початку' },
   { code: '↑ / ↓ or [ / ]', descEn: 'Previous / Next chapter', descUk: 'Попередня / Наступна глава' },
   { code: '← / →', descEn: 'Seek ±3 seconds (Video-Synced mode)', descUk: 'Перемотка ±3 секунди (режим відео)' },

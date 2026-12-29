@@ -1,7 +1,8 @@
-import { SlidersHorizontal, Sparkles } from 'lucide-react';
+import { SlidersHorizontal, Sparkles, Volume2 } from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
 import { FILTER_PLUGIN_REGISTRY } from '@/audio/filterChain';
+import type { LufsTarget } from '@/types';
 import { StudioDialog } from './StudioDialog';
 
 export function FilterRackModal() {
@@ -11,11 +12,13 @@ export function FilterRackModal() {
     filterConfig,
     updateFilterConfig,
     applyFilterPreset,
+    setLufsTarget,
     locale,
   } = useStudioStore();
 
   const t = TRANSLATIONS[locale];
   const phase2Plugins = FILTER_PLUGIN_REGISTRY.filter((p) => p.phase === 2);
+  const activeLufs: LufsTarget = filterConfig.lufsTarget ?? 'off';
 
   return (
     <StudioDialog
@@ -415,6 +418,44 @@ export function FilterRackModal() {
                 <span>{t.normalizePeak}</span>
               </label>
             </div>
+          </div>
+        </div>
+
+        {/* Loudness Normalization (ITU-R BS.1770-4 LUFS) */}
+        <div
+          className="rounded-xl p-3.5"
+          style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-sm font-bold">
+              <Volume2 size={15} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              <span>{t.lufsTitle}</span>
+            </span>
+            <span className="font-mono text-xs font-bold tabular-nums" style={{ color: 'var(--accent)' }}>
+              {activeLufs === 'off' ? t.lufsOff : `${activeLufs} LUFS`}
+            </span>
+          </div>
+          <p className="mt-1 mb-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t.lufsDesc}
+          </p>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t.lufsTitle}>
+            {(
+              [
+                { value: 'off', label: t.lufsOff },
+                { value: -14, label: t.lufsYoutube },
+                { value: -16, label: t.lufsPodcast },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={String(opt.value)}
+                type="button"
+                aria-pressed={activeLufs === opt.value}
+                className={`btn-studio text-xs ${activeLufs === opt.value ? 'btn-studio-active' : ''}`}
+                onClick={() => void setLufsTarget(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 

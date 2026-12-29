@@ -7,12 +7,16 @@ import type {
 } from '@/types';
 import { decodeBlobToAudioBuffer } from './wavEncoder';
 import { renderFilteredAudioBuffer } from './filterChain';
+import { resolveTakeTrimBounds, sliceAudioBuffer } from './autoTrim';
+import { normalizeBufferToLufs } from './lufsNormalizer';
 
 export interface StitchedChapterSpan {
   chapter: Chapter;
   take?: TakeRecord;
   startSec: number;
   endSec: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
   processedBuffer?: AudioBuffer;
 }
 
@@ -62,6 +66,8 @@ export async function stitchApprovedTakes(params: {
   const decodedItems: Array<{
     chapter: Chapter;
     take?: TakeRecord;
+    trimStartSec?: number;
+    trimEndSec?: number;
     buffer?: AudioBuffer;
   }> = [];
 
@@ -74,9 +80,17 @@ export async function stitchApprovedTakes(params: {
       continue;
     }
     const raw = await decodeBlobToAudioBuffer(take.blob);
-    const processed = await renderFilteredAudioBuffer(raw, filterConfig, applyFilterChain);
+    const bounds = resolveTakeTrimBounds(raw.duration, take.trimStartSec, take.trimEndSec);
+    const trimmed = sliceAudioBuffer(raw, bounds.trimStartSec, bounds.trimEndSec);
+    const processed = await renderFilteredAudioBuffer(trimmed, filterConfig, applyFilterChain);
     maxChannels = Math.max(maxChannels, Math.min(2, processed.numberOfChannels));
-    decodedItems.push({ chapter: ch, take, buffer: processed });
+    decodedItems.push({
+      chapter: ch,
+      take,
+      trimStartSec: bounds.trimStartSec,
+      trimEndSec: bounds.trimEndSec,
+      buffer: processed,
+    });
   }
 
   const normalizedItems = await Promise.all(
@@ -90,6 +104,14 @@ export async function stitchApprovedTakes(params: {
 
   const hasAnyAudio = normalizedItems.some((i) => Boolean(i.buffer));
   const spans: StitchedChapterSpan[] = [];
+
+  const finalizeMasterLoudness = async (buf: AudioBuffer): Promise<AudioBuffer> => {
+    const targetLufs = filterConfig.lufsTarget ?? 'off';
+    if (!applyFilterChain || targetLufs === 'off') return buf;
+    const ceilingDb = filterConfig.limiter.enabled ? filterConfig.limiter.ceilingDb : -1.0;
+    const { buffer } = await normalizeBufferToLufs(buf, targetLufs, ceilingDb);
+    return buffer;
+  };
 
   if (strategy === 'timeline') {
     let totalEndSec = 0;
@@ -105,6 +127,8 @@ export async function stitchApprovedTakes(params: {
         take: item.take,
         startSec,
         endSec,
+        trimStartSec: item.trimStartSec,
+        trimEndSec: item.trimEndSec,
         processedBuffer: item.buffer,
       });
     }
@@ -122,7 +146,8 @@ export async function stitchApprovedTakes(params: {
       src.connect(offline.destination);
       src.start(Math.max(0, span.startSec));
     }
-    const masterBuffer = await offline.startRendering();
+    const rawMaster = await offline.startRendering();
+    const masterBuffer = await finalizeMasterLoudness(rawMaster);
     return { masterBuffer, spans, sampleRate: targetSampleRate, channels: maxChannels };
   }
 
@@ -143,6 +168,8 @@ export async function stitchApprovedTakes(params: {
         take: item.take,
         startSec,
         endSec,
+        trimStartSec: item.trimStartSec,
+        trimEndSec: item.trimEndSec,
         processedBuffer: item.buffer,
       });
     } else {
@@ -179,7 +206,8 @@ export async function stitchApprovedTakes(params: {
     src.connect(offline.destination);
     src.start(p.startSec);
   }
-  const masterBuffer = await offline.startRendering();
+  const rawMaster = await offline.startRendering();
+  const masterBuffer = await finalizeMasterLoudness(rawMaster);
 
   return { masterBuffer, spans, sampleRate: targetSampleRate, channels: maxChannels };
 }

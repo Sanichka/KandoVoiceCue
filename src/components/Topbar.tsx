@@ -146,7 +146,7 @@ export function Topbar({ onImportFiles }: TopbarProps) {
             id="topbar-import-file"
             type="file"
             className="visually-hidden"
-            accept=".json,.md,.markdown,.txt,application/json,text/markdown"
+            accept=".json,.md,.markdown,.txt,.srt,.vtt,application/json,text/markdown,text/vtt"
             onChange={(e) => {
               if (e.target.files?.length) onImportFiles(e.target.files);
               e.target.value = '';

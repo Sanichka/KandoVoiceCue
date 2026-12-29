@@ -8,13 +8,14 @@ import {
   estimateSpeakDurationSec,
   parseJsonToProject,
   parseMarkdownToProject,
+  parseSrtOrVttToProject,
   recalculateProjectMetrics,
   serializeProjectToMarkdown,
 } from '@/parsers';
 import { sanitizeSlug } from '@/utils/time';
 import { StudioDialog } from './StudioDialog';
 
-type EditorTab = 'parts' | 'markdown' | 'json';
+type EditorTab = 'parts' | 'markdown' | 'json' | 'subtitles';
 
 export function ScriptEditorModal() {
   const {
@@ -36,6 +37,7 @@ export function ScriptEditorModal() {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [markdownInput, setMarkdownInput] = useState('');
   const [jsonInput, setJsonInput] = useState('');
+  const [srtInput, setSrtInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,6 +66,20 @@ export function ScriptEditorModal() {
       return null;
     }
   }, [markdownInput, scriptWpm]);
+
+  const srtPreview = useMemo(() => {
+    if (!srtInput.trim()) return null;
+    try {
+      const parsed = parseSrtOrVttToProject(srtInput, { wpm: scriptWpm });
+      return {
+        cues: parsed.chapters.length,
+        words: parsed.totalWords,
+        durationLabel: parsed.totalDurationLabel || '00:00',
+      };
+    } catch {
+      return null;
+    }
+  }, [srtInput, scriptWpm]);
 
   const selectedChapter = draftChapters[selectedIdx];
 
@@ -207,6 +223,23 @@ export function ScriptEditorModal() {
     }
   };
 
+  const handleApplySrt = async () => {
+    setErrorMsg(null);
+    if (!srtInput.trim()) {
+      setErrorMsg('Please paste .SRT or .VTT subtitle content first.');
+      return;
+    }
+    try {
+      const project = parseSrtOrVttToProject(srtInput, { wpm: scriptWpm });
+      await updateActiveProject(project);
+      await selectProject(project);
+      announce(`Imported ${project.chapters.length} subtitle cues`);
+      setScriptEditorOpen(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse SRT/VTT.');
+    }
+  };
+
   return (
     <StudioDialog
       open={scriptEditorOpen}
@@ -250,6 +283,15 @@ export function ScriptEditorModal() {
               {t.applyJson}
             </button>
           )}
+          {tab === 'subtitles' && (
+            <button
+              type="button"
+              className="btn-studio btn-studio-primary"
+              onClick={() => void handleApplySrt()}
+            >
+              {t.applySrt}
+            </button>
+          )}
         </>
       }
     >
@@ -266,6 +308,7 @@ export function ScriptEditorModal() {
               { id: 'parts', label: t.tabPartsEditor },
               { id: 'markdown', label: t.tabMarkdownImport },
               { id: 'json', label: t.tabJsonImport },
+              { id: 'subtitles', label: t.tabSrtImport },
             ] as const
           ).map((item) => (
             <button
@@ -501,6 +544,35 @@ export function ScriptEditorModal() {
               rows={13}
               value={jsonInput}
               onChange={(e) => setJsonInput(e.target.value)}
+              className="studio-scroll rounded-xl px-3.5 py-3 font-mono text-xs leading-relaxed"
+              style={{
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+                color: 'var(--text)',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Tab 4: SRT / VTT Subtitle Import */}
+        {tab === 'subtitles' && (
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label htmlFor="edt-srt-area" className="font-semibold" style={{ color: 'var(--text-muted)' }}>
+                {t.srtPasteLabel}
+              </label>
+              {srtPreview && (
+                <span className="font-mono font-bold tabular-nums" style={{ color: 'var(--accent)' }}>
+                  {srtPreview.cues} cues · {srtPreview.words} {t.wordsUnit} · {srtPreview.durationLabel}
+                </span>
+              )}
+            </div>
+            <textarea
+              id="edt-srt-area"
+              rows={13}
+              value={srtInput}
+              onChange={(e) => setSrtInput(e.target.value)}
+              placeholder={`1\n00:00:00,000 --> 00:00:04,500\nWelcome to our dubbing session!\n\n2\n00:00:04,800 --> 00:00:09,200\nEach subtitle block becomes a timed chapter.`}
               className="studio-scroll rounded-xl px-3.5 py-3 font-mono text-xs leading-relaxed"
               style={{
                 background: 'var(--bg)',

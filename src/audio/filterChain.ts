@@ -3,6 +3,7 @@ import type {
   FilterPluginDescriptor,
   FilterPresetId,
 } from '@/types';
+import { normalizeBufferToLufs } from './lufsNormalizer';
 
 export const FILTER_PLUGIN_REGISTRY: FilterPluginDescriptor[] = [
   {
@@ -60,6 +61,7 @@ export const FILTER_PRESETS: Record<Exclude<FilterPresetId, 'custom'>, AudioFilt
   raw: {
     preset: 'raw',
     bypassAll: false,
+    lufsTarget: 'off',
     order: ['highpass', 'compressor', 'gain', 'limiter'],
     highpass: { id: 'highpass', enabled: false, frequencyHz: 80, q: 0.707 },
     compressor: {
@@ -77,6 +79,7 @@ export const FILTER_PRESETS: Record<Exclude<FilterPresetId, 'custom'>, AudioFilt
   podcast: {
     preset: 'podcast',
     bypassAll: false,
+    lufsTarget: -16,
     order: ['highpass', 'compressor', 'gain', 'limiter'],
     highpass: { id: 'highpass', enabled: true, frequencyHz: 80, q: 0.707 },
     compressor: {
@@ -94,6 +97,7 @@ export const FILTER_PRESETS: Record<Exclude<FilterPresetId, 'custom'>, AudioFilt
   broadcast: {
     preset: 'broadcast',
     bypassAll: false,
+    lufsTarget: -14,
     order: ['highpass', 'compressor', 'gain', 'limiter'],
     highpass: { id: 'highpass', enabled: true, frequencyHz: 100, q: 0.8 },
     compressor: {
@@ -201,31 +205,44 @@ export async function renderFilteredAudioBuffer(
   config: AudioFilterChainConfig,
   applyChain: boolean,
 ): Promise<AudioBuffer> {
-  if (!applyChain || config.bypassAll || countActiveFilters(config) === 0) {
+  const lufsTarget = config.lufsTarget ?? 'off';
+  const hasFilters = !config.bypassAll && countActiveFilters(config) > 0;
+
+  if (!applyChain || (!hasFilters && lufsTarget === 'off')) {
     return rawBuffer;
   }
 
-  const offlineCtx = new OfflineAudioContext(
-    rawBuffer.numberOfChannels,
-    rawBuffer.length,
-    rawBuffer.sampleRate,
-  );
-  const src = offlineCtx.createBufferSource();
-  src.buffer = rawBuffer;
-  connectFilterChain(offlineCtx, src, offlineCtx.destination, config);
-  src.start(0);
+  let working = rawBuffer;
 
-  const rendered = await offlineCtx.startRendering();
-
-  if (config.limiter.enabled) {
-    applyBrickwallLimiterAndNormalize(
-      rendered,
-      config.limiter.ceilingDb,
-      config.limiter.normalizePeak,
+  if (hasFilters) {
+    const offlineCtx = new OfflineAudioContext(
+      rawBuffer.numberOfChannels,
+      rawBuffer.length,
+      rawBuffer.sampleRate,
     );
+    const src = offlineCtx.createBufferSource();
+    src.buffer = rawBuffer;
+    connectFilterChain(offlineCtx, src, offlineCtx.destination, config);
+    src.start(0);
+
+    working = await offlineCtx.startRendering();
+
+    if (config.limiter.enabled && lufsTarget === 'off') {
+      applyBrickwallLimiterAndNormalize(
+        working,
+        config.limiter.ceilingDb,
+        config.limiter.normalizePeak,
+      );
+    }
   }
 
-  return rendered;
+  if (lufsTarget !== 'off') {
+    const ceilingDb = config.limiter.enabled ? config.limiter.ceilingDb : -1.0;
+    const { buffer: normalized } = await normalizeBufferToLufs(working, lufsTarget, ceilingDb);
+    working = normalized;
+  }
+
+  return working;
 }
 
 function applyBrickwallLimiterAndNormalize(

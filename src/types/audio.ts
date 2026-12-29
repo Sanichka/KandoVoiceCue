@@ -1,3 +1,5 @@
+export type LufsTarget = 'off' | -14 | -16;
+
 export interface TakeRecord {
   id: string;
   projectId: string;
@@ -6,6 +8,8 @@ export interface TakeRecord {
   mimeType: string;
   blob: Blob;
   durationSec: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
   sampleRate?: number;
   waveformPeaks: number[];
   approved: boolean;
@@ -67,6 +71,7 @@ export type FilterPresetId = 'raw' | 'podcast' | 'broadcast' | 'custom';
 export interface AudioFilterChainConfig {
   preset: FilterPresetId;
   bypassAll: boolean;
+  lufsTarget?: LufsTarget;
   order: Array<Phase1FilterConfig['id']>;
   highpass: HighPassFilterConfig;
   compressor: CompressorFilterConfig;

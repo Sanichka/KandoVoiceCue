@@ -76,6 +76,10 @@ export class IndexedDBAdapter implements StorageAdapter {
     });
   }
 
+  async updateTakeTrim(takeId: string, trimStartSec: number, trimEndSec: number): Promise<void> {
+    await this.db.takes.update(takeId, { trimStartSec, trimEndSec });
+  }
+
   async deleteTake(takeId: string): Promise<void> {
     const target = await this.db.takes.get(takeId);
     if (!target) return;

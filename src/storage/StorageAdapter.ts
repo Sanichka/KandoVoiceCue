@@ -9,6 +9,7 @@ export interface StorageAdapter {
   listTakesForProject(projectId: string): Promise<TakeRecord[]>;
   listTakesForChapter(projectId: string, chapterId: string): Promise<TakeRecord[]>;
   saveTake(take: TakeRecord): Promise<void>;
+  updateTakeTrim(takeId: string, trimStartSec: number, trimEndSec: number): Promise<void>;
   deleteTake(takeId: string): Promise<void>;
   setApprovedTake(projectId: string, chapterId: string, takeId: string): Promise<void>;
   deleteTakesForProject(projectId: string): Promise<void>;

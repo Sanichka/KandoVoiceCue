@@ -2,8 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
 import type { Chapter, TakeRecord } from '@/types';
-import { parseJsonToProject, parseMarkdownToProject, parseVoiceoverScript } from '@/parsers';
-import { StudioRecorder } from '@/audio';
+import {
+  lintProjectScript,
+  parseJsonToProject,
+  parseMarkdownToProject,
+  parseSrtOrVttToProject,
+  parseVoiceoverScript,
+} from '@/parsers';
+import {
+  playCountdownTone,
+  playSyncClap,
+  previewPlayer,
+  StudioRecorder,
+} from '@/audio';
 import {
   advanceWordIndexFromTranscript,
   isSpeechRecognitionSupported,
@@ -79,6 +90,7 @@ export function App() {
     activeProject,
     activeChapterIdx,
     takesByChapter,
+    filterConfig,
     locale,
     zenMode,
     autoPaceEnabled,
@@ -86,11 +98,18 @@ export function App() {
     loopChapter,
     baseSpeed,
     syncedRecordPlay,
+    videoVoiceDriftEnabled,
     scriptPacingMode,
     scriptWpm,
     speechLang,
     autoAdvanceOnStop,
     micConfig,
+    previewWithFilters,
+    autoTrimSilence,
+    punchAndRollEnabled,
+    punchAndRollSec,
+    audioCountdownEnabled,
+    syncClapEnabled,
     announcement,
     init,
     syncColorSchemeFromStorage,
@@ -134,11 +153,12 @@ export function App() {
   const speechTrackerRef = useRef<SpeechTracker | null>(null);
   const voiceWordIndexRef = useRef(0);
 
-  // Recorder & VU meter state
+  // Recorder, Pre-Roll & VU meter state
   const recorderRef = useRef<StudioRecorder | null>(null);
   const recStartPerfRef = useRef<number>(0);
   const recChapterIdRef = useRef<string>('');
   const [isRecording, setIsRecording] = useState(false);
+  const [isPreRolling, setIsPreRolling] = useState(false);
   const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
   const [vuPercent, setVuPercent] = useState(0);
   const [vuClipped, setVuClipped] = useState(false);
@@ -148,7 +168,10 @@ export function App() {
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
 
-  // Parsed words for active chapter (used by Voice Tracking matcher)
+  // Pre-recording script linter report
+  const lintReport = useMemo(() => lintProjectScript(activeProject), [activeProject]);
+
+  // Parsed words for active chapter (used by Voice Tracking matcher & drift calc)
   const parsedActiveScript = useMemo(
     () => parseVoiceoverScript(activeChapter?.voiceoverText || ''),
     [activeChapter?.voiceoverText],
@@ -224,12 +247,18 @@ export function App() {
     speechTrackerRef.current?.setLanguage(speechLang);
   }, [speechLang]);
 
-  // Stop voice tracking if leaving Script-Only voice mode
+  // Stop voice tracking if leaving both Script-Only voice mode and Video drift mode
   useEffect(() => {
-    if (activeProject.mode !== 'script' || scriptPacingMode !== 'voice') {
+    const allowScriptVoice = activeProject.mode === 'script' && scriptPacingMode === 'voice';
+    const allowVideoDrift = activeProject.mode === 'video' && videoVoiceDriftEnabled && isVideoPlaying;
+    if (allowVideoDrift && isSpeechRecognitionSupported()) {
+      speechTrackerRef.current?.start(speechLang);
+      return;
+    }
+    if (!allowScriptVoice && !allowVideoDrift) {
       speechTrackerRef.current?.stop();
     }
-  }, [activeProject.mode, scriptPacingMode]);
+  }, [activeProject.mode, scriptPacingMode, videoVoiceDriftEnabled, isVideoPlaying, speechLang]);
 
   const cancelCountdown = useCallback(() => {
     if (countdownTimerRef.current !== null) {
@@ -239,41 +268,60 @@ export function App() {
     setCountdownValue(null);
   }, []);
 
+  const runCountdownSequence = useCallback(
+    (onComplete: () => void) => {
+      cancelCountdown();
+      let count = 3;
+      setCountdownValue(count);
+      if (audioCountdownEnabled) {
+        void playCountdownTone('tick');
+      }
+      countdownTimerRef.current = window.setInterval(() => {
+        count -= 1;
+        if (count <= 0) {
+          cancelCountdown();
+          if (audioCountdownEnabled) {
+            // Wait for 880Hz cue tone to finish cleanly before capture starts so it never bleeds into mic
+            void playCountdownTone('go').then(() => {
+              onComplete();
+            });
+          } else {
+            onComplete();
+          }
+        } else {
+          setCountdownValue(count);
+          if (audioCountdownEnabled) {
+            void playCountdownTone('tick');
+          }
+        }
+      }, 650);
+    },
+    [audioCountdownEnabled, cancelCountdown],
+  );
+
   const startVideoPlaybackWithCountdown = useCallback(
     (onStarted?: () => void) => {
       const video = videoRef.current;
       freezeStateRef.current = null;
       setAutoPaceOverlay({ visible: false, kind: 'slow', text: '' });
 
-      if (!countdownEnabled) {
+      const beginPlay = () => {
         if (video) {
           video.playbackRate = baseSpeed;
           void video.play().catch(() => {});
         }
         setIsVideoPlaying(true);
         onStarted?.();
+      };
+
+      if (!countdownEnabled) {
+        beginPlay();
         return;
       }
 
-      cancelCountdown();
-      let count = 3;
-      setCountdownValue(count);
-      countdownTimerRef.current = window.setInterval(() => {
-        count -= 1;
-        if (count <= 0) {
-          cancelCountdown();
-          if (video) {
-            video.playbackRate = baseSpeed;
-            void video.play().catch(() => {});
-          }
-          setIsVideoPlaying(true);
-          onStarted?.();
-        } else {
-          setCountdownValue(count);
-        }
-      }, 650);
+      runCountdownSequence(beginPlay);
     },
-    [baseSpeed, cancelCountdown, countdownEnabled],
+    [baseSpeed, countdownEnabled, runCountdownSequence],
   );
 
   const toggleVideoPlayPause = useCallback(() => {
@@ -308,6 +356,8 @@ export function App() {
       freezeStateRef.current = null;
       freezeDoneRef.current.delete(ch.id);
       setAutoPaceOverlay({ visible: false, kind: 'slow', text: '' });
+      voiceWordIndexRef.current = 0;
+      setVoiceWordIndex(0);
 
       if (activeProject.mode === 'video') {
         const start = ch.startSec ?? 0;
@@ -320,8 +370,6 @@ export function App() {
       } else {
         setActiveChapterIdx(clamped);
         setWpmElapsedSec(0);
-        voiceWordIndexRef.current = 0;
-        setVoiceWordIndex(0);
       }
     },
     [
@@ -388,7 +436,7 @@ export function App() {
     }
   }, [baseSpeed]);
 
-  // Recording toggle (supports Synced Rec+Play in Video Mode & Auto-Advance in Script Mode)
+  // Core recording start (optionally firing Sync Clap impulse at 00:00)
   const startActualRecording = useCallback(async () => {
     setRecError(null);
     const ch = activeProject.chapters[activeChapterIdx];
@@ -397,6 +445,9 @@ export function App() {
     try {
       if (!recorderRef.current) recorderRef.current = new StudioRecorder();
       await recorderRef.current.start(micConfig);
+      if (syncClapEnabled) {
+        playSyncClap();
+      }
       recStartPerfRef.current = performance.now();
       recChapterIdRef.current = ch.id;
       setIsRecording(true);
@@ -420,6 +471,7 @@ export function App() {
     micConfig,
     scriptPacingMode,
     speechLang,
+    syncClapEnabled,
   ]);
 
   const stopActualRecording = useCallback(async () => {
@@ -441,7 +493,7 @@ export function App() {
     setVuPercent(0);
     setVuClipped(false);
 
-    const result = await recorder.stop();
+    const result = await recorder.stop({ autoTrim: autoTrimSilence });
     if (!result) return;
 
     const chId = recChapterIdRef.current || activeChapter?.id;
@@ -458,6 +510,8 @@ export function App() {
       mimeType: result.mimeType,
       blob: result.blob,
       durationSec: result.durationSec,
+      trimStartSec: result.trimStartSec,
+      trimEndSec: result.trimEndSec,
       sampleRate: result.sampleRate,
       waveformPeaks: result.waveformPeaks,
       approved: true,
@@ -483,15 +537,56 @@ export function App() {
     addTake,
     announce,
     autoAdvanceOnStop,
+    autoTrimSilence,
     jumpToChapter,
     syncedRecordPlay,
     takesByChapter,
   ]);
 
-  const toggleRecording = useCallback(() => {
-    if (isRecording) {
-      void stopActualRecording();
-      return;
+  // Orchestrates Punch-and-Roll pre-roll, optional Audio/Visual Countdown, and Synced Rec+Play
+  const startRecordingWorkflow = useCallback(() => {
+    const startCapture = () => {
+      if (activeProject.mode === 'video' && syncedRecordPlay && videoRef.current?.src) {
+        if (videoRef.current) {
+          videoRef.current.playbackRate = baseSpeed;
+          void videoRef.current.play().catch(() => {});
+        }
+        setIsVideoPlaying(true);
+      }
+      void startActualRecording();
+    };
+
+    // Punch-and-Roll: play tail of chapter N-1's approved take, then seamlessly enter record
+    if (punchAndRollEnabled && activeChapterIdx > 0) {
+      const prevChapter = activeProject.chapters[activeChapterIdx - 1];
+      const prevTakes = prevChapter ? takesByChapter[prevChapter.id] || [] : [];
+      const prevApproved = prevTakes.find((tk) => tk.approved) || prevTakes[prevTakes.length - 1];
+
+      if (prevApproved) {
+        setIsPreRolling(true);
+        announce(`Punch-and-Roll pre-roll (${punchAndRollSec}s)…`);
+        void previewPlayer
+          .playTailSegment(
+            prevApproved.blob,
+            punchAndRollSec,
+            filterConfig,
+            previewWithFilters,
+            {
+              trimStartSec: prevApproved.trimStartSec,
+              trimEndSec: prevApproved.trimEndSec,
+            },
+          )
+          .then((completed) => {
+            setIsPreRolling(false);
+            if (completed) {
+              startCapture();
+            }
+          })
+          .catch(() => {
+            setIsPreRolling(false);
+          });
+        return;
+      }
     }
 
     if (activeProject.mode === 'video' && syncedRecordPlay && videoRef.current?.src) {
@@ -501,14 +596,73 @@ export function App() {
       return;
     }
 
+    if (audioCountdownEnabled) {
+      runCountdownSequence(() => {
+        void startActualRecording();
+      });
+      return;
+    }
+
     void startActualRecording();
   }, [
+    activeChapterIdx,
+    activeProject.chapters,
     activeProject.mode,
-    isRecording,
+    announce,
+    audioCountdownEnabled,
+    baseSpeed,
+    filterConfig,
+    previewWithFilters,
+    punchAndRollEnabled,
+    punchAndRollSec,
+    runCountdownSequence,
     startActualRecording,
     startVideoPlaybackWithCountdown,
-    stopActualRecording,
     syncedRecordPlay,
+    takesByChapter,
+  ]);
+
+  const toggleRecording = useCallback(() => {
+    if (isPreRolling) {
+      previewPlayer.stop();
+      setIsPreRolling(false);
+      announce('Cancelled pre-roll');
+      return;
+    }
+    if (isRecording) {
+      void stopActualRecording();
+      return;
+    }
+    startRecordingWorkflow();
+  }, [announce, isPreRolling, isRecording, startRecordingWorkflow, stopActualRecording]);
+
+  // 1-Key "Botched — Retake" (Backspace during active recording)
+  const triggerBotchedRetake = useCallback(() => {
+    if (!isRecording) return;
+    recorderRef.current?.abort();
+    if (activeProject.mode === 'video') {
+      videoRef.current?.pause();
+      freezeStateRef.current = null;
+      setIsVideoPlaying(false);
+    }
+    setIsWpmPlaying(false);
+    speechTrackerRef.current?.stop();
+    setIsRecording(false);
+    setVuPercent(0);
+    setVuClipped(false);
+
+    jumpToChapter(activeChapterIdx, false);
+    announce('Discarded take — restarting countdown and recording');
+    window.setTimeout(() => {
+      startRecordingWorkflow();
+    }, 60);
+  }, [
+    activeChapterIdx,
+    activeProject.mode,
+    announce,
+    isRecording,
+    jumpToChapter,
+    startRecordingWorkflow,
   ]);
 
   // Unified Animation Frame Loop: Video Auto-Pace + WPM Auto-Scroll + Live VU Meter
@@ -541,7 +695,6 @@ export function App() {
         const curT = video ? video.currentTime || 0 : videoTimeSec;
         setVideoTimeSec(curT);
 
-        // Find matching chapter by timestamp
         const chapters = activeProject.chapters;
         let matchedIdx = activeChapterIdx;
         if (video && !video.paused) {
@@ -636,7 +789,6 @@ export function App() {
             );
           }
 
-          // Chapter Loop check
           const chEnd = ch.endSec ?? 999999;
           if (loopChapter && video && !video.paused && !freezeStateRef.current && curT >= chEnd - 0.08) {
             freezeDoneRef.current.delete(ch.id);
@@ -712,7 +864,35 @@ export function App() {
     };
   }, [parsedActiveScript.wordCount, scriptPacingMode, scriptWpm, voiceWordIndex, wpmElapsedSec]);
 
-  // File import handler (JSON, Markdown, or local Video)
+  // Real-time Timing Drift (Video-Synced Mode: voice weighted position vs video chapter elapsed)
+  const timingDriftSec = useMemo(() => {
+    if (
+      activeProject.mode !== 'video' ||
+      !videoVoiceDriftEnabled ||
+      !isVideoPlaying ||
+      !isVoiceListening
+    ) {
+      return null;
+    }
+    const words = parsedActiveScript.words;
+    if (words.length === 0) return null;
+    const clampedIdx = Math.max(0, Math.min(words.length - 1, voiceWordIndex));
+    const voiceNorm =
+      voiceWordIndex >= words.length ? 1 : words[clampedIdx]?.startNorm ?? 0;
+    const drift = (livePacingMetrics.norm - voiceNorm) * livePacingMetrics.total;
+    return Number(drift.toFixed(1));
+  }, [
+    activeProject.mode,
+    isVideoPlaying,
+    isVoiceListening,
+    livePacingMetrics.norm,
+    livePacingMetrics.total,
+    parsedActiveScript.words,
+    videoVoiceDriftEnabled,
+    voiceWordIndex,
+  ]);
+
+  // File import handler (JSON, Markdown, SRT/VTT subtitles, or local Video)
   const handleImportFiles = useCallback(
     async (files: FileList | File[]) => {
       const arr = Array.from(files);
@@ -727,6 +907,19 @@ export function App() {
             announce(`Imported JSON project: ${proj.name}`);
           } catch (err) {
             announce(`JSON error: ${err instanceof Error ? err.message : 'invalid'}`);
+          }
+        } else if (lower.endsWith('.srt') || lower.endsWith('.vtt')) {
+          try {
+            const text = await file.text();
+            const proj = parseSrtOrVttToProject(text, {
+              projectName: file.name.replace(/\.(srt|vtt)$/i, ''),
+              wpm: scriptWpm,
+            });
+            await updateActiveProject(proj);
+            await selectProject(proj);
+            announce(`Imported subtitles: ${proj.name} (${proj.chapters.length} cues)`);
+          } catch (err) {
+            announce(`Subtitle error: ${err instanceof Error ? err.message : 'invalid'}`);
           }
         } else if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
           try {
@@ -744,7 +937,7 @@ export function App() {
         } else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/i.test(lower)) {
           const url = URL.createObjectURL(file);
           setVideoError(null);
-          setVideoSource(url, file.name);
+          setVideoSource(url, file.name, file);
           if (activeProject.mode !== 'video') {
             await updateActiveProject({ ...activeProject, mode: 'video', updatedAt: Date.now() });
           }
@@ -801,6 +994,13 @@ export function App() {
       }
 
       switch (e.code) {
+        case 'Backspace':
+          if (isRecording) {
+            e.preventDefault();
+            triggerBotchedRetake();
+          }
+          break;
+
         case 'Space':
           e.preventDefault();
           if (activeProject.mode === 'video') {
@@ -885,6 +1085,7 @@ export function App() {
   }, [
     activeChapterIdx,
     activeProject.mode,
+    isRecording,
     isVideoPlaying,
     isVoiceListening,
     jumpToChapter,
@@ -896,6 +1097,7 @@ export function App() {
     toggleRecording,
     toggleVideoPlayPause,
     toggleZenMode,
+    triggerBotchedRetake,
     videoDurationSec,
   ]);
 
@@ -926,6 +1128,15 @@ export function App() {
           }}
         >
           {t.dropOverlay}
+        </div>
+      )}
+
+      {activeProject.mode === 'script' && countdownValue !== null && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-black/55 text-8xl font-extrabold text-white tabular-nums"
+          aria-live="assertive"
+        >
+          {countdownValue}
         </div>
       )}
 
@@ -987,6 +1198,7 @@ export function App() {
 
           <TakeManager
             isRecording={isRecording}
+            isPreRolling={isPreRolling}
             recordingElapsedSec={recordingElapsedSec}
             vuPercent={vuPercent}
             vuClipped={vuClipped}
@@ -994,7 +1206,10 @@ export function App() {
             onToggleRecord={toggleRecording}
           />
 
-          <ChapterSidebar onSelectChapter={(idx) => jumpToChapter(idx, false)} />
+          <ChapterSidebar
+            onSelectChapter={(idx) => jumpToChapter(idx, false)}
+            lintReport={lintReport}
+          />
         </div>
 
         {/* Right Teleprompter Stage */}
@@ -1009,6 +1224,9 @@ export function App() {
               ? isVideoPlaying
               : isWpmPlaying || isVoiceListening
           }
+          timingDriftSec={timingDriftSec}
+          lintReport={lintReport}
+          onJumpToChapter={(idx) => jumpToChapter(idx, false)}
           onWordClick={
             activeProject.mode === 'script'
               ? (wordIdx) => {

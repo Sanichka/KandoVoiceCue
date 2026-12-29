@@ -393,6 +393,10 @@ dialog.studio-dialog::backdrop {
   transform: scaleX(-1);
 }
 
+.linter-details > summary::-webkit-details-marker {
+  display: none;
+}
+
 /* Responsive Workspace Grid */
 .kvc-shell {
   display: grid;

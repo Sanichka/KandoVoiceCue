@@ -1,5 +1,6 @@
 import type { Chapter, Project, SilenceGapSec, TakeRecord } from '@/types';
 import type { StitchedChapterSpan } from '@/audio/stitcher';
+import { getEffectiveTakeDuration } from '@/audio/autoTrim';
 import { stripStageDirections } from '@/parsers/stageDirections';
 import { formatSrtTime } from '@/utils/time';
 
@@ -48,7 +49,9 @@ export function computeExportSpans(
       cursor += silenceGapSec;
     }
     const take = approvedTakeByChapter.get(ch.id);
-    const dur = take ? Math.max(0.2, take.durationSec) : Math.max(0.5, ch.estimatedSpeakSec || 2);
+    const dur = take
+      ? Math.max(0.2, getEffectiveTakeDuration(take))
+      : Math.max(0.5, ch.estimatedSpeakSec || 2);
     const startSec = cursor;
     const endSec = cursor + dur;
     cursor = endSec;

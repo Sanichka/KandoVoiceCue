@@ -18,6 +18,7 @@ import {
   generateFfmpegConcatTxt,
   generateFfmpegPowerShellScript,
 } from './ffmpegExporter';
+import { generateTimelineManifest } from './timelineManifestExporter';
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -133,6 +134,20 @@ export async function buildProjectZipBundle(params: {
     );
     archive['ffmpeg/stitch_ffmpeg.sh'] = strToU8(generateFfmpegBashScript());
     archive['ffmpeg/stitch_ffmpeg.ps1'] = strToU8(generateFfmpegPowerShellScript());
+  }
+
+  if (options.includeTimelineJson) {
+    const manifest = generateTimelineManifest({
+      project,
+      approvedTakeByChapter,
+      filterConfig,
+      applyFilterChain: options.applyFilterChain,
+      silenceGapSec: options.silenceGapSec,
+      stitchStrategy: strategy,
+      fps: options.fps,
+      stitchedSpans: stitchResult?.spans,
+    });
+    archive['timeline.json'] = strToU8(JSON.stringify(manifest, null, 2));
   }
 
   if (options.includeProjectJson) {

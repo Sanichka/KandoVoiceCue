@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react';
-import { CheckCircle2, Circle, Mic, Zap, Turtle, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, Mic, Zap, Turtle, PauseCircle } from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
+import type { ProjectLintReport } from '@/parsers/scriptLinter';
 
 interface ChapterSidebarProps {
   onSelectChapter: (index: number) => void;
+  lintReport?: ProjectLintReport;
 }
 
-export function ChapterSidebar({ onSelectChapter }: ChapterSidebarProps) {
+export function ChapterSidebar({ onSelectChapter, lintReport }: ChapterSidebarProps) {
   const { activeProject, activeChapterIdx, takesByChapter, locale } = useStudioStore();
   const t = TRANSLATIONS[locale];
   const activeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -71,6 +73,10 @@ export function ChapterSidebar({ onSelectChapter }: ChapterSidebarProps) {
             const hasApproved = takes.some((tk) => tk.approved);
             const hasTakes = takes.length > 0;
             const adj = ch.speedAdjustment;
+            const lintSummary = lintReport?.byChapterId[ch.id];
+            const lintWarnCount = lintSummary
+              ? lintSummary.issues.filter((i) => i.severity === 'warning').length
+              : 0;
 
             return (
               <li key={ch.id}>
@@ -100,6 +106,18 @@ export function ChapterSidebar({ onSelectChapter }: ChapterSidebarProps) {
                   </span>
 
                   <span className="flex shrink-0 items-center gap-1">
+                    {lintWarnCount > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-[10px] font-bold"
+                        style={{
+                          background: 'var(--warn-bg)',
+                          color: 'var(--warn-text)',
+                        }}
+                        title={`${t.linterTitle}: ${lintWarnCount}`}
+                      >
+                        <AlertTriangle size={9} aria-hidden="true" />
+                      </span>
+                    )}
                     {activeProject.mode === 'video' && adj && (
                       <span
                         className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums"

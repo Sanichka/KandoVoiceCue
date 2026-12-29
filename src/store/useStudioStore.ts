@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AudioFilterChainConfig,
   FilterPresetId,
+  LufsTarget,
   MicConstraintsConfig,
   Project,
   ScriptPacingMode,
@@ -81,8 +82,10 @@ interface StudioState {
   karaokeEnabled: boolean;
   baseSpeed: number;
   syncedRecordPlay: boolean;
+  videoVoiceDriftEnabled: boolean;
   videoObjectUrl: string | null;
   videoFileName: string | null;
+  videoFileBlob: File | null;
 
   // Script-Only pacing & Speech
   scriptPacingMode: ScriptPacingMode;
@@ -90,14 +93,19 @@ interface StudioState {
   speechLang: SpeechLanguage;
   autoAdvanceOnStop: boolean;
 
-  // Microphone
+  // Microphone & Recording v1.1 workflow
   micConfig: MicConstraintsConfig;
   previewWithFilters: boolean;
+  autoTrimSilence: boolean;
+  punchAndRollEnabled: boolean;
+  punchAndRollSec: 2 | 3;
+  audioCountdownEnabled: boolean;
+  syncClapEnabled: boolean;
 
   // Modals
   filterRackOpen: boolean;
   scriptEditorOpen: boolean;
-  scriptEditorInitialTab: 'parts' | 'markdown' | 'json';
+  scriptEditorInitialTab: 'parts' | 'markdown' | 'json' | 'subtitles';
   exportModalOpen: boolean;
   shortcutsOpen: boolean;
 
@@ -114,15 +122,17 @@ interface StudioState {
   updateActiveProject: (updated: Project) => Promise<void>;
   setActiveChapterIdx: (idx: number) => void;
 
-  setVideoSource: (url: string | null, fileName?: string | null) => void;
+  setVideoSource: (url: string | null, fileName?: string | null, fileBlob?: File | null) => void;
 
   addTake: (take: TakeRecord) => Promise<void>;
+  updateTakeTrim: (chapterId: string, takeId: string, trimStartSec: number, trimEndSec: number) => Promise<void>;
   deleteTake: (chapterId: string, takeId: string) => Promise<void>;
   approveTake: (chapterId: string, takeId: string) => Promise<void>;
   refreshTakes: (projectId: string) => Promise<void>;
 
   updateFilterConfig: (updater: (prev: AudioFilterChainConfig) => AudioFilterChainConfig) => Promise<void>;
   applyFilterPreset: (preset: Exclude<FilterPresetId, 'custom'>) => Promise<void>;
+  setLufsTarget: (target: LufsTarget) => Promise<void>;
 
   setFontSize: (size: number) => void;
   setLineHeight: (lh: number) => void;
@@ -134,15 +144,21 @@ interface StudioState {
   setKaraokeEnabled: (v: boolean) => void;
   setBaseSpeed: (v: number) => void;
   setSyncedRecordPlay: (v: boolean) => void;
+  setVideoVoiceDriftEnabled: (v: boolean) => void;
   setScriptPacingMode: (v: ScriptPacingMode) => void;
   setScriptWpm: (v: number) => void;
   setSpeechLang: (v: SpeechLanguage) => void;
   setAutoAdvanceOnStop: (v: boolean) => void;
   setMicConfig: (partial: Partial<MicConstraintsConfig>) => void;
   setPreviewWithFilters: (v: boolean) => void;
+  setAutoTrimSilence: (v: boolean) => void;
+  setPunchAndRollEnabled: (v: boolean) => void;
+  setPunchAndRollSec: (sec: 2 | 3) => void;
+  setAudioCountdownEnabled: (v: boolean) => void;
+  setSyncClapEnabled: (v: boolean) => void;
 
   setFilterRackOpen: (open: boolean) => void;
-  openScriptEditor: (tab?: 'parts' | 'markdown' | 'json') => void;
+  openScriptEditor: (tab?: 'parts' | 'markdown' | 'json' | 'subtitles') => void;
   setScriptEditorOpen: (open: boolean) => void;
   setExportModalOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
@@ -183,8 +199,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   karaokeEnabled: true,
   baseSpeed: 1.0,
   syncedRecordPlay: true,
+  videoVoiceDriftEnabled: false,
   videoObjectUrl: null,
   videoFileName: null,
+  videoFileBlob: null,
 
   scriptPacingMode: isSpeechRecognitionSupported() ? 'voice' : 'wpm',
   scriptWpm: 135,
@@ -196,6 +214,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     studioRaw: true,
   },
   previewWithFilters: true,
+  autoTrimSilence: true,
+  punchAndRollEnabled: false,
+  punchAndRollSec: 2,
+  audioCountdownEnabled: false,
+  syncClapEnabled: false,
 
   filterRackOpen: false,
   scriptEditorOpen: false,
@@ -231,7 +254,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activeProject: active,
         activeChapterIdx: 0,
         takesByChapter: groupTakesByChapter(takes),
-        filterConfig: storedFilters || createDefaultFilterChain(),
+        filterConfig: storedFilters
+          ? { lufsTarget: 'off', ...storedFilters }
+          : createDefaultFilterChain(),
         speechLang: suggestSpeechLanguage(active.language),
         scriptWpm: Math.round((active.readingSpeedWordsPerSec || 2.25) * 60),
       });
@@ -348,17 +373,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ activeChapterIdx: Math.max(0, Math.min(len - 1, idx)) });
   },
 
-  setVideoSource: (url, fileName = null) => {
+  setVideoSource: (url, fileName = null, fileBlob = null) => {
     const prev = get().videoObjectUrl;
     if (prev && prev !== url && prev.startsWith('blob:')) {
       URL.revokeObjectURL(prev);
     }
-    set({ videoObjectUrl: url, videoFileName: fileName });
+    set({ videoObjectUrl: url, videoFileName: fileName, videoFileBlob: fileBlob });
   },
 
   addTake: async (take) => {
     await storageAdapter.saveTake(take);
     await get().refreshTakes(take.projectId);
+  },
+
+  updateTakeTrim: async (chapterId, takeId, trimStartSec, trimEndSec) => {
+    await storageAdapter.updateTakeTrim(takeId, trimStartSec, trimEndSec);
+    set((state) => {
+      const list = state.takesByChapter[chapterId] || [];
+      return {
+        takesByChapter: {
+          ...state.takesByChapter,
+          [chapterId]: list.map((tk) =>
+            tk.id === takeId ? { ...tk, trimStartSec, trimEndSec } : tk,
+          ),
+        },
+      };
+    });
   },
 
   deleteTake: async (_chapterId, takeId) => {
@@ -389,6 +429,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await storageAdapter.saveFilterChainConfig(next);
   },
 
+  setLufsTarget: async (target) => {
+    const next: AudioFilterChainConfig = {
+      ...get().filterConfig,
+      lufsTarget: target,
+    };
+    set({ filterConfig: next });
+    await storageAdapter.saveFilterChainConfig(next);
+  },
+
   setFontSize: (size) => set({ fontSize: Math.max(20, Math.min(56, size)) }),
   setLineHeight: (lh) => set({ lineHeight: Math.max(1.3, Math.min(2.0, Number(lh.toFixed(2)))) }),
   toggleMirrorMode: () => set((s) => ({ mirrorMode: !s.mirrorMode })),
@@ -399,12 +448,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setKaraokeEnabled: (v) => set({ karaokeEnabled: v }),
   setBaseSpeed: (v) => set({ baseSpeed: v }),
   setSyncedRecordPlay: (v) => set({ syncedRecordPlay: v }),
+  setVideoVoiceDriftEnabled: (v) => set({ videoVoiceDriftEnabled: v }),
   setScriptPacingMode: (v) => set({ scriptPacingMode: v }),
   setScriptWpm: (v) => set({ scriptWpm: Math.max(90, Math.min(200, v)) }),
   setSpeechLang: (v) => set({ speechLang: v }),
   setAutoAdvanceOnStop: (v) => set({ autoAdvanceOnStop: v }),
   setMicConfig: (partial) => set((s) => ({ micConfig: { ...s.micConfig, ...partial } })),
   setPreviewWithFilters: (v) => set({ previewWithFilters: v }),
+  setAutoTrimSilence: (v) => set({ autoTrimSilence: v }),
+  setPunchAndRollEnabled: (v) => set({ punchAndRollEnabled: v }),
+  setPunchAndRollSec: (sec) => set({ punchAndRollSec: sec }),
+  setAudioCountdownEnabled: (v) => set({ audioCountdownEnabled: v }),
+  setSyncClapEnabled: (v) => set({ syncClapEnabled: v }),
 
   setFilterRackOpen: (open) => set({ filterRackOpen: open }),
   openScriptEditor: (tab = 'parts') =>

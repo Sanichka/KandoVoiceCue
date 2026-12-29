@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { AlertTriangle, Zap } from 'lucide-react';
+import { AlertTriangle, Gauge, Zap } from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
 import { parseVoiceoverScript } from '@/parsers/stageDirections';
+import type { ProjectLintReport } from '@/parsers/scriptLinter';
 import { formatTimeShort } from '@/utils/time';
+import { ScriptLinterPanel } from './ScriptLinterPanel';
 
 interface PrompterStageProps {
   /** Normalized progress 0..1 (used in Video mode or WPM karaoke) */
@@ -18,6 +20,12 @@ interface PrompterStageProps {
   activeWordIndex: number | null;
   /** Whether actively playing or voice tracking (triggers smooth auto-scroll) */
   isTrackingActive: boolean;
+  /** Real-time drift in seconds in Video-Synced Mode (+behind, -ahead, null when inactive) */
+  timingDriftSec?: number | null;
+  /** Pre-recording script linter report */
+  lintReport?: ProjectLintReport;
+  /** Jump callback from linter panel */
+  onJumpToChapter?: (idx: number) => void;
   /** Callback when user clicks a word to reposition cursor in Script-Only mode */
   onWordClick?: (wordIndex: number) => void;
 }
@@ -29,6 +37,9 @@ export function PrompterStage({
   remainingSec,
   activeWordIndex,
   isTrackingActive,
+  timingDriftSec = null,
+  lintReport,
+  onJumpToChapter,
   onWordClick,
 }: PrompterStageProps) {
   const {
@@ -146,6 +157,38 @@ export function PrompterStage({
             <span>
               {parsed.wordCount} {t.wordsUnit} (~{chapter.estimatedSpeakSec}s)
             </span>
+            {timingDriftSec !== null && activeProject.mode === 'video' && (
+              <span
+                data-timing-drift="true"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums"
+                style={
+                  timingDriftSec > 0.45
+                    ? {
+                        background: 'var(--warn-bg)',
+                        border: '1px solid var(--warn-border)',
+                        color: 'var(--warn-text)',
+                      }
+                    : timingDriftSec < -0.45
+                      ? {
+                          background: 'var(--speed-bg)',
+                          border: '1px solid var(--speed-border)',
+                          color: 'var(--speed-text)',
+                        }
+                      : {
+                          background: 'var(--ok-bg)',
+                          border: '1px solid var(--ok-border)',
+                          color: 'var(--ok-text)',
+                        }
+                }
+              >
+                <Gauge size={12} aria-hidden="true" />
+                {timingDriftSec > 0.45
+                  ? `+${timingDriftSec.toFixed(1)}s ${t.driftBehind}`
+                  : timingDriftSec < -0.45
+                    ? `${timingDriftSec.toFixed(1)}s ${t.driftAhead}`
+                    : t.driftOnPace}
+              </span>
+            )}
             <span
               className="text-lg font-extrabold tabular-nums sm:text-xl"
               style={{ color: endingSoon ? 'var(--warn-text)' : 'var(--accent)' }}
@@ -177,8 +220,8 @@ export function PrompterStage({
         </div>
       </div>
 
-      {/* Speed Adjustment Alert (Video-Synced Mode) */}
-      <div className="min-w-0">
+      {/* Speed Adjustment Alert + Pre-Recording Script Linter */}
+      <div className="flex min-w-0 flex-col gap-2">
         {adj && (
           <div
             role="note"
@@ -213,6 +256,14 @@ export function PrompterStage({
               {adj.reason}
             </div>
           </div>
+        )}
+
+        {lintReport && onJumpToChapter && (
+          <ScriptLinterPanel
+            report={lintReport}
+            activeChapterId={chapter.id}
+            onJumpToChapter={onJumpToChapter}
+          />
         )}
       </div>
 

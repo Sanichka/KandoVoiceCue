@@ -1,11 +1,14 @@
 import type { MicConstraintsConfig } from '@/types';
 import { decodeBlobToAudioBuffer } from './wavEncoder';
 import { extractWaveformPeaks } from './waveform';
+import { detectSilenceTrimBounds } from './autoTrim';
 
 export interface RecordedTakeResult {
   blob: Blob;
   mimeType: string;
   durationSec: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
   sampleRate?: number;
   waveformPeaks: number[];
 }
@@ -103,7 +106,7 @@ export class StudioRecorder {
     this.recorder.start(200);
   }
 
-  async stop(): Promise<RecordedTakeResult | null> {
+  async stop(options: { autoTrim?: boolean } = {}): Promise<RecordedTakeResult | null> {
     if (!this.recorder || this.recorder.state === 'inactive') {
       this.cleanup();
       return null;
@@ -122,6 +125,8 @@ export class StudioRecorder {
     this.cleanup();
 
     let durationSec = Number(elapsedSec.toFixed(2));
+    let trimStartSec: number | undefined;
+    let trimEndSec: number | undefined;
     let sampleRate: number | undefined;
     let waveformPeaks: number[] = Array(56).fill(0.15);
 
@@ -130,6 +135,11 @@ export class StudioRecorder {
       durationSec = Number(decoded.duration.toFixed(2));
       sampleRate = decoded.sampleRate;
       waveformPeaks = extractWaveformPeaks(decoded, 56);
+      if (options.autoTrim) {
+        const bounds = detectSilenceTrimBounds(decoded, { paddingMs: 150 });
+        trimStartSec = bounds.trimStartSec;
+        trimEndSec = bounds.trimEndSec;
+      }
     } catch {
       // Keep fallback duration and flat preview if browser cannot decode immediately
     }
@@ -138,9 +148,28 @@ export class StudioRecorder {
       blob,
       mimeType: blob.type || 'audio/webm',
       durationSec,
+      trimStartSec,
+      trimEndSec,
       sampleRate,
       waveformPeaks,
     };
+  }
+
+  /**
+   * Immediately cancels and discards an in-progress recording without saving.
+   */
+  abort(): void {
+    if (this.recorder && this.recorder.state !== 'inactive') {
+      try {
+        this.recorder.ondataavailable = null;
+        this.recorder.onstop = null;
+        this.recorder.stop();
+      } catch {
+        // Ignore stop errors during abort
+      }
+    }
+    this.chunks = [];
+    this.cleanup();
   }
 
   cleanup(): void {

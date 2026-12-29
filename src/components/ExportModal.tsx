@@ -1,13 +1,31 @@
 import { useMemo, useState } from 'react';
-import { Archive, Download, FileAudio, FileCode2, FileText, Film } from 'lucide-react';
+import {
+  Archive,
+  Clapperboard,
+  Download,
+  FileAudio,
+  FileCode2,
+  FileJson,
+  FileText,
+  Film,
+} from 'lucide-react';
 import { useStudioStore } from '@/store/useStudioStore';
 import { TRANSLATIONS } from '@/i18n';
-import type { ExportBundleOptions, SilenceGapSec, TakeRecord, VideoStitchStrategy } from '@/types';
+import type {
+  ExportBundleOptions,
+  LufsTarget,
+  RemuxAudioMode,
+  SilenceGapSec,
+  TakeRecord,
+  VideoStitchStrategy,
+} from '@/types';
 import {
   countActiveFilters,
   decodeBlobToAudioBuffer,
   encodeAudioBufferToWav,
+  encodeAudioBufferToWavBytes,
   renderFilteredAudioBuffer,
+  sliceAudioBuffer,
   stitchApprovedTakes,
 } from '@/audio';
 import {
@@ -18,6 +36,7 @@ import {
   generateDaVinciEdl,
   generateFfmpegConcatTxt,
   generateSrtContent,
+  generateTimelineManifest,
   triggerBlobDownload,
   triggerTextDownload,
 } from '@/exporters';
@@ -34,7 +53,11 @@ export function ExportModal() {
     activeChapterIdx,
     takesByChapter,
     filterConfig,
+    videoFileBlob,
+    videoObjectUrl,
+    videoFileName,
     locale,
+    setLufsTarget,
     announce,
   } = useStudioStore();
 
@@ -50,12 +73,17 @@ export function ExportModal() {
     includeDavinciEdl: true,
     includeDavinciCsv: true,
     includeFfmpegScripts: true,
+    includeTimelineJson: true,
     includeProjectJson: true,
     fps: activeProject.fps || 30,
   });
 
+  const [remuxAudioMode, setRemuxAudioMode] = useState<RemuxAudioMode>('mute');
+  const [remuxProgress, setRemuxProgress] = useState<number | null>(null);
+  const [remuxStage, setRemuxStage] = useState<string>('');
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const approvedTakeByChapter = useMemo(() => {
     const map = new Map<string, TakeRecord>();
@@ -71,16 +99,24 @@ export function ExportModal() {
   const currentApprovedTake = currentChapter ? approvedTakeByChapter.get(currentChapter.id) : undefined;
   const projectSlug = sanitizeSlug(activeProject.name || activeProject.flow || 'kandovoicecue');
   const activeFilterCount = countActiveFilters(filterConfig);
+  const activeLufs: LufsTarget = filterConfig.lufsTarget ?? 'off';
+  const hasLoadedVideo = Boolean(videoFileBlob || videoObjectUrl);
 
   const handleExportCurrentWav = async () => {
     if (!currentApprovedTake || !currentChapter) return;
     setBusyLabel(t.renderingStatus);
     setStatusMessage(null);
+    setErrorMsg(null);
     try {
       const raw = await decodeBlobToAudioBuffer(currentApprovedTake.blob);
-      const rendered = await renderFilteredAudioBuffer(raw, filterConfig, options.applyFilterChain);
+      const sliced = sliceAudioBuffer(
+        raw,
+        currentApprovedTake.trimStartSec,
+        currentApprovedTake.trimEndSec,
+      );
+      const rendered = await renderFilteredAudioBuffer(sliced, filterConfig, options.applyFilterChain);
       const wav = encodeAudioBufferToWav(rendered);
-      const suffix = options.applyFilterChain && activeFilterCount > 0 ? 'filtered' : 'raw';
+      const suffix = options.applyFilterChain && (activeFilterCount > 0 || activeLufs !== 'off') ? 'filtered' : 'raw';
       triggerBlobDownload(wav, `${projectSlug}_${currentChapter.id}_${suffix}.wav`);
       setStatusMessage(`Exported ${currentChapter.id} (.wav)`);
       announce('Exported current take WAV');
@@ -99,6 +135,7 @@ export function ExportModal() {
     if (approvedTakeByChapter.size === 0) return;
     setBusyLabel(t.renderingStatus);
     setStatusMessage(null);
+    setErrorMsg(null);
     try {
       const strategy: VideoStitchStrategy =
         activeProject.mode === 'video' ? options.videoStitchStrategy : 'sequential';
@@ -155,9 +192,31 @@ export function ExportModal() {
     announce('Exported FFmpeg concat.txt');
   };
 
+  const handleExportTimelineJson = () => {
+    const strategy: VideoStitchStrategy =
+      activeProject.mode === 'video' ? options.videoStitchStrategy : 'sequential';
+    const manifest = generateTimelineManifest({
+      project: activeProject,
+      approvedTakeByChapter,
+      filterConfig,
+      applyFilterChain: options.applyFilterChain,
+      silenceGapSec: options.silenceGapSec,
+      stitchStrategy: strategy,
+      fps: options.fps,
+    });
+    triggerTextDownload(
+      JSON.stringify(manifest, null, 2),
+      'timeline.json',
+      'application/json;charset=utf-8',
+    );
+    setStatusMessage('Exported automation manifest (timeline.json)');
+    announce('Exported timeline.json manifest');
+  };
+
   const handleExportZip = async () => {
     setBusyLabel(t.renderingStatus);
     setStatusMessage(null);
+    setErrorMsg(null);
     try {
       const { zipBlob, fileList } = await buildProjectZipBundle({
         project: activeProject,
@@ -170,6 +229,59 @@ export function ExportModal() {
       announce(`Downloaded project ZIP with ${fileList.length} files`);
     } finally {
       setBusyLabel(null);
+    }
+  };
+
+  const handleRemuxVideo = async () => {
+    const videoSource = videoFileBlob || videoObjectUrl;
+    if (!videoSource || approvedTakeByChapter.size === 0) return;
+
+    setBusyLabel('Remuxing…');
+    setStatusMessage(null);
+    setErrorMsg(null);
+    setRemuxProgress(2);
+    setRemuxStage('Rendering stitched master.wav…');
+
+    try {
+      const strategy: VideoStitchStrategy =
+        activeProject.mode === 'video' ? options.videoStitchStrategy : 'sequential';
+      const stitched = await stitchApprovedTakes({
+        chapters: activeProject.chapters,
+        approvedTakeByChapter,
+        filterConfig,
+        applyFilterChain: options.applyFilterChain,
+        strategy,
+        silenceGapSec: options.silenceGapSec,
+      });
+      if (!stitched.masterBuffer) {
+        throw new Error('No audio available to mux.');
+      }
+
+      const wavBytes = encodeAudioBufferToWavBytes(stitched.masterBuffer);
+
+      // Strictly lazy-load FFmpeg.wasm ONLY on user click
+      const { remuxVideoWithVoiceover } = await import('@/audio/ffmpegRemuxer');
+      const result = await remuxVideoWithVoiceover({
+        videoSource,
+        videoFileName: videoFileName || `${projectSlug}.mp4`,
+        voiceoverWavBytes: wavBytes,
+        audioMode: remuxAudioMode,
+        duckDb: -18,
+        onProgress: (percent, stage) => {
+          setRemuxProgress(percent);
+          setRemuxStage(stage);
+        },
+      });
+
+      triggerBlobDownload(result.blob, result.filename);
+      setStatusMessage(`Downloaded remuxed video: ${result.filename}`);
+      announce(`Remuxed video downloaded: ${result.filename}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Browser video remux failed.');
+    } finally {
+      setBusyLabel(null);
+      setRemuxProgress(null);
+      setRemuxStage('');
     }
   };
 
@@ -208,12 +320,26 @@ export function ExportModal() {
       }
     >
       <div className="flex flex-col gap-4">
-        {/* Audio Processing & Timing Options */}
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-lg px-3 py-2 text-xs font-medium"
+            style={{
+              background: 'var(--warn-bg)',
+              border: '1px solid var(--warn-border)',
+              color: 'var(--warn-text)',
+            }}
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Audio Processing, LUFS & Timing Options */}
         <div
           className="grid gap-3 rounded-xl p-3.5 sm:grid-cols-2"
           style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <span className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
               {t.audioProcessingMode}
             </span>
@@ -227,7 +353,8 @@ export function ExportModal() {
                   onChange={() => setOptions((o) => ({ ...o, applyFilterChain: true }))}
                 />
                 <span>
-                  {t.applyObsFilters} ({activeFilterCount} active)
+                  {t.applyObsFilters} ({activeFilterCount} FX
+                  {activeLufs !== 'off' ? ` · ${activeLufs} LUFS` : ''})
                 </span>
               </label>
               <label htmlFor="exp-proc-raw" className="inline-flex cursor-pointer items-center gap-2">
@@ -240,6 +367,36 @@ export function ExportModal() {
                 />
                 <span>{t.exportRawUnprocessed}</span>
               </label>
+            </div>
+
+            {/* LUFS Target Selector */}
+            <div className="mt-1 flex flex-col gap-1">
+              <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                {t.lufsTitle}
+              </span>
+              <div className="flex flex-wrap gap-1" role="group" aria-label={t.lufsTitle}>
+                {(
+                  [
+                    { value: 'off', label: t.lufsOff },
+                    { value: -14, label: '-14 LUFS' },
+                    { value: -16, label: '-16 LUFS' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    aria-pressed={activeLufs === opt.value}
+                    disabled={!options.applyFilterChain}
+                    className={`btn-studio px-2 text-[11px] ${
+                      activeLufs === opt.value && options.applyFilterChain ? 'btn-studio-active' : ''
+                    }`}
+                    style={{ minBlockSize: '26px' }}
+                    onClick={() => void setLufsTarget(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -394,7 +551,81 @@ export function ExportModal() {
               <FileCode2 size={14} aria-hidden="true" />
               <span>{t.downloadConcat}</span>
             </button>
+            <button
+              type="button"
+              className="btn-studio justify-start text-xs"
+              onClick={handleExportTimelineJson}
+            >
+              <FileJson size={14} aria-hidden="true" />
+              <span>{t.downloadTimelineJson}</span>
+            </button>
           </div>
+        </div>
+
+        {/* Browser Video + Voiceover Remux (Strictly Lazy-Loaded FFmpeg.wasm) */}
+        <div
+          className="flex flex-col gap-2.5 rounded-xl p-3.5"
+          style={{ background: 'var(--bg)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="m-0 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide">
+                <Clapperboard size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <span>{t.remuxTitle}</span>
+              </h2>
+              <p className="mt-0.5 mb-0 text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t.remuxDesc}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-studio btn-studio-primary text-xs"
+              disabled={!hasLoadedVideo || approvedTakeByChapter.size === 0 || Boolean(busyLabel)}
+              onClick={() => void handleRemuxVideo()}
+            >
+              <Clapperboard size={13} aria-hidden="true" />
+              <span>{t.remuxBtn}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <label htmlFor="remux-mute" className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                id="remux-mute"
+                type="radio"
+                name="remux-audio-mode"
+                checked={remuxAudioMode === 'mute'}
+                onChange={() => setRemuxAudioMode('mute')}
+              />
+              <span>{t.remuxMuteOrig}</span>
+            </label>
+            <label htmlFor="remux-duck" className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                id="remux-duck"
+                type="radio"
+                name="remux-audio-mode"
+                checked={remuxAudioMode === 'duck'}
+                onChange={() => setRemuxAudioMode('duck')}
+              />
+              <span>{t.remuxDuckOrig}</span>
+            </label>
+          </div>
+
+          {(!hasLoadedVideo || approvedTakeByChapter.size === 0) && (
+            <p className="m-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {t.remuxNeedVideoAndAudio}
+            </p>
+          )}
+
+          {remuxProgress !== null && (
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11px] font-medium tabular-nums">
+                <span>{remuxStage}</span>
+                <span>{remuxProgress}%</span>
+              </div>
+              <progress className="studio-progress" max={100} value={remuxProgress} />
+            </div>
+          )}
         </div>
 
         {/* ZIP Bundle Checklist */}
@@ -414,6 +645,7 @@ export function ExportModal() {
                 ['includeDavinciEdl', t.includeDavinciEdl],
                 ['includeDavinciCsv', t.includeDavinciCsv],
                 ['includeFfmpegScripts', t.includeFfmpegScripts],
+                ['includeTimelineJson', t.includeTimelineJson],
                 ['includeProjectJson', t.includeProjectJson],
               ] as const
             ).map(([key, label]) => (

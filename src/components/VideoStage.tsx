@@ -62,12 +62,14 @@ export function VideoStage({
     loopChapter,
     karaokeEnabled,
     syncedRecordPlay,
+    videoVoiceDriftEnabled,
     baseSpeed,
     setAutoPaceEnabled,
     setCountdownEnabled,
     setLoopChapter,
     setKaraokeEnabled,
     setSyncedRecordPlay,
+    setVideoVoiceDriftEnabled,
     setBaseSpeed,
   } = useStudioStore();
 
@@ -328,6 +330,20 @@ export function VideoStage({
               onChange={(e) => setSyncedRecordPlay(e.target.checked)}
             />
             <span>{t.syncedRecPlay}</span>
+          </label>
+
+          <label
+            htmlFor="chk-live-drift"
+            className="inline-flex cursor-pointer items-center gap-1.5"
+            style={{ color: 'var(--text)' }}
+          >
+            <input
+              id="chk-live-drift"
+              type="checkbox"
+              checked={videoVoiceDriftEnabled}
+              onChange={(e) => setVideoVoiceDriftEnabled(e.target.checked)}
+            />
+            <span>{t.liveDriftToggle}</span>
           </label>
 
           <label htmlFor="sel-base-speed" className="ml-auto inline-flex items-center gap-1.5">
