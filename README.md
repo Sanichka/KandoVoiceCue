@@ -42,7 +42,7 @@ All takes are stored **raw and unprocessed** in IndexedDB. Filters apply consist
   2. **Compressor** (`DynamicsCompressorNode`, threshold, ratio, attack, release)
   3. **Gain** (`GainNode`, `-12 dB` to `+18 dB`)
   4. **Limiter & Peak Normalization** (brickwall ceiling `-1.0 dB` + optional peak normalization)
-  5. **ITU-R BS.1770-4 LUFS Loudness Normalization:** Client-side K-weighted measurement & gain normalization with peak-safe `-1 dBTP` limiting (`Off`, `-14 LUFS` YouTube/TikTok, `-16 LUFS` Podcast/VO).
+  5. **ITU-R BS.1770-4 LUFS Loudness Normalization:** Client-side K-weighted measurement & gain normalization under a `-1 dBFS` sample-peak ceiling (`Off`, `-14 LUFS` YouTube/TikTok, `-16 LUFS` Podcast/VO).
 - **Phase 2 (Extensibility Roadmap — Plugin Slots Ready in `src/audio/filterChain.ts`):**
   - **Noise Gate** (`AudioWorklet`)
   - **RNNoise AI Noise Suppression** (WASM)
@@ -115,6 +115,12 @@ npm run typecheck
 npm run build
 npm run preview
 ```
+
+### Tests
+```bash
+npm test
+```
+Runs on Node's built-in test runner (Node 23.6 or newer, which executes TypeScript directly).
 
 ### Portable Single-File Offline Build
 ```bash

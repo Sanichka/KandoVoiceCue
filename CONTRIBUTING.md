@@ -10,9 +10,10 @@ Thank you for your interest in contributing to **KandoVoiceCue**!
    npm install
    npm run dev
    ```
-3. Before opening a pull request, ensure type-checking and production builds pass:
+3. Before opening a pull request, ensure type-checking, tests, and production builds pass:
    ```bash
    npm run typecheck
+   npm test
    npm run build
    ```
 4. Follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`).

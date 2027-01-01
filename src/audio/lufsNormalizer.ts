@@ -2,7 +2,7 @@ import type { LufsTarget } from '@/types';
 
 /**
  * Measures integrated loudness (LUFS) using ITU-R BS.1770-4 K-weighting:
- * Stage 1: Pre-filter high-shelf (+4 dB @ ~1681 Hz)
+ * Stage 1: Pre-filter high-shelf (+4 dB, midpoint ~1500 Hz)
  * Stage 2: Revised Low-frequency B-weighting high-pass (~38 Hz)
  * followed by gated 400ms overlapping mean-square loudness integration.
  */
@@ -20,14 +20,16 @@ export async function measureIntegratedLufs(buffer: AudioBuffer): Promise<number
   // Stage 1: ITU-R BS.1770-4 shelf pre-filter
   const shelf = offline.createBiquadFilter();
   shelf.type = 'highshelf';
-  shelf.frequency.setValueAtTime(1681.974, 0);
+  // BS.1770 gives the pole frequency (1682 Hz); WebAudio expects the shelf midpoint below it.
+  shelf.frequency.setValueAtTime(1500, 0);
   shelf.gain.setValueAtTime(3.9998, 0);
 
   // Stage 2: RLB high-pass weighting filter
   const highpass = offline.createBiquadFilter();
   highpass.type = 'highpass';
   highpass.frequency.setValueAtTime(38.135, 0);
-  highpass.Q.setValueAtTime(0.5, 0);
+  // BS.1770 specifies a linear Q of 0.5003, while WebAudio reads a highpass Q in decibels.
+  highpass.Q.setValueAtTime(20 * Math.log10(0.5003270373238773), 0);
 
   src.connect(shelf);
   shelf.connect(highpass);
@@ -92,7 +94,7 @@ export async function measureIntegratedLufs(buffer: AudioBuffer): Promise<number
 
 /**
  * Normalizes an AudioBuffer to a target integrated loudness (-14 or -16 LUFS)
- * while enforcing a peak-safe brickwall ceiling (-1.0 dBTP default) with soft-knee limiting.
+ * while enforcing a sample-peak ceiling (-1.0 dBFS default) with soft-knee limiting.
  */
 export async function normalizeBufferToLufs(
   buffer: AudioBuffer,
@@ -115,7 +117,7 @@ export async function normalizeBufferToLufs(
     sampleRate: buffer.sampleRate,
   });
 
-  // Soft-knee true-peak safe limiter above 85% of ceiling so loudness gain never harshly clips
+  // Soft-knee limiter above 85% of ceiling so loudness gain never harshly clips
   const kneeStart = ceiling * 0.85;
   const kneeRange = Math.max(0.01, ceiling - kneeStart);
 

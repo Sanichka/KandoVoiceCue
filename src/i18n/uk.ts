@@ -149,7 +149,7 @@ export const uk: Translations = {
   ceiling: 'Стеля',
   normalizePeak: 'Нормалізувати піки WAV до стелі',
   lufsTitle: 'Нормалізація гучності (ITU-R BS.1770-4)',
-  lufsDesc: 'Вимірює інтегровану K-зважену гучність LUFS при експорті WAV із захистом піків -1 dBTP.',
+  lufsDesc: 'Вимірює інтегровану K-зважену гучність LUFS при експорті WAV з обмеженням піків до -1 dBFS.',
   lufsOff: 'Вимкнено',
   lufsYoutube: '-14 LUFS (YouTube / TikTok)',
   lufsPodcast: '-16 LUFS (Подкаст / Озвучка)',

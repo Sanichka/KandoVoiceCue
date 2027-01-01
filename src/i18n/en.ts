@@ -147,7 +147,7 @@ export const en = {
   ceiling: 'Ceiling',
   normalizePeak: 'Peak-normalize WAV export to ceiling',
   lufsTitle: 'Loudness Normalization (ITU-R BS.1770-4)',
-  lufsDesc: 'Measures integrated K-weighted LUFS on WAV export with peak-safe -1 dBTP limiting.',
+  lufsDesc: 'Measures integrated K-weighted LUFS on WAV export with a -1 dBFS peak ceiling.',
   lufsOff: 'Off',
   lufsYoutube: '-14 LUFS (YouTube / TikTok)',
   lufsPodcast: '-16 LUFS (Podcast / VO)',
